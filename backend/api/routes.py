@@ -6,7 +6,9 @@ Exposes clean REST APIs for Frontend, Agent, ML models, and Observability.
 import datetime
 from typing import Optional
 from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.database.connection import get_db_session
@@ -17,6 +19,7 @@ from backend.monitoring.freshness import FreshnessMonitor, INVALID_OBSERVATION_Q
 from backend.agent.jev import JevAgent
 from backend.agent.tools.env_tools import EnvironmentalToolKit
 from backend.services.dashboard import build_dashboard_snapshot
+from backend.services.scheduler import build_scheduler_status
 from backend.services.source_catalog import get_source_catalog
 from backend.services.gibs import get_gibs_layers
 
@@ -243,6 +246,44 @@ def ask_jev(request: QueryRequest, db: Session = Depends(get_db_session)):
     """
     agent = JevAgent(db)
     return agent.process_query(request.query)
+
+
+@router.get("/scheduler/status")
+def get_scheduler_status(db: Session = Depends(get_db_session)):
+    """Per-worker leases, last runs and in-process state for observability."""
+    return build_scheduler_status(db)
+
+
+@router.get("/health/live")
+def liveness_check():
+    """Process liveness: no dependency is touched, so k8s restarts only on a dead API."""
+    return {"status": "alive", "platform": "DeepClimate"}
+
+
+@router.get("/health/ready")
+def readiness_check(db: Session = Depends(get_db_session)):
+    """Readiness: the API can serve only when the database answers a query."""
+    checked_at = datetime.datetime.utcnow().isoformat()
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "platform": "DeepClimate",
+                "checked_at": checked_at,
+                "database": f"unavailable: {type(exc).__name__}",
+            },
+        )
+    freshness = FreshnessMonitor(db).get_valley_freshness_report("PM25")
+    return {
+        "status": "ready",
+        "platform": "DeepClimate",
+        "checked_at": checked_at,
+        "database": "ok",
+        "stations_online": freshness["stations_online"],
+    }
 
 
 @router.get("/health")
