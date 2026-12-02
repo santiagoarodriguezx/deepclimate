@@ -96,6 +96,7 @@ REGLAS ESTRICTAS:
             tool_args = dict(step.get("args", {}))
             step_count += 1
             tool_call_count += 1
+            tool_started = time.monotonic()
 
             # Dispatch tool call
             if tool_args.get("station_id") == "__municipality_station__":
@@ -111,14 +112,23 @@ REGLAS ESTRICTAS:
                     result = {"error": "No hay una estación activa de calidad del aire para el municipio solicitado."}
             else:
                 result = self._dispatch_tool(tool_name, tool_args)
+            latency_ms = int((time.monotonic() - tool_started) * 1000)
             tool_results[tool_name] = result
 
-            tool_execution_log.append({
+            execution = {
                 "step": step_count,
                 "tool": tool_name,
                 "args": tool_args,
-                "status": "success" if "error" not in result else "error"
-            })
+                "status": "error" if isinstance(result, dict) and "error" in result else "success",
+                "latency_ms": latency_ms,
+            }
+            if isinstance(result, dict) and result.get("error_code"):
+                execution["error_code"] = result["error_code"]
+            tool_execution_log.append(execution)
+            logger.info(
+                "Jev tool completed tool=%s status=%s latency_ms=%s",
+                tool_name, execution["status"], latency_ms,
+            )
 
             # Harvest evidence
             self._harvest_evidence(tool_name, result, collected_evidence)
@@ -204,7 +214,11 @@ REGLAS ESTRICTAS:
             else:
                 return {"error": f"Tool '{name}' is not available."}
         except Exception as e:
-            return {"error": str(e)}
+            logger.exception("Jev tool failed tool=%s", name)
+            return {
+                "error": "No se pudo ejecutar la consulta analítica con la evidencia disponible.",
+                "error_code": type(e).__name__,
+            }
 
     def _harvest_evidence(self, tool_name: str, result: Any, evidence: dict):
         if not isinstance(result, dict) and not isinstance(result, list):
