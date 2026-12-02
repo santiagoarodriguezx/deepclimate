@@ -154,6 +154,26 @@ uv run python -m backend.database.backup verify data/restore/siata_intelligence.
 
 El comando de restauración se niega a sobrescribir un destino existente. El backup en línea admite SQLite; otros motores requieren su herramienta nativa de respaldo.
 
+## Contenedores
+
+Con Docker Compose instalado y `.env` creado desde `.env.example`, inicia los cuatro servicios:
+
+```powershell
+docker compose up --build -d
+docker compose ps
+docker compose logs -f api scheduler
+```
+
+El servicio de migraciones prepara la base vacía antes del API; API y scheduler comparten el volumen persistente `deepclimate_data`. El API y el frontend se enlazan solo a loopback (`127.0.0.1:8000` y `127.0.0.1:3000`). Para acceso fuera del equipo, colócalos detrás de un proxy HTTPS y aplica límites de solicitudes del agente en ese proxy.
+
+Para apagar los servicios, ejecuta `docker compose down`. El volumen de datos se conserva. Para sacar un backup consistente desde el contenedor:
+
+```powershell
+docker compose exec api python -m backend.database.backup create
+```
+
+Las claves NVIDIA, OpenRouter y Jev se leen desde variables de entorno y no se incorporan en imágenes. Para habilitar Jev configura `DEEPCLIMATE_INTERNAL_API_KEY` con el mismo valor para backend y frontend, y define usuario y contraseña antes de iniciar sesión en la página del agente.
+
 ## Configuración
 
 Las variables completas y valores seguros están en `.env.example` y `frontend/.env.local.example`.
