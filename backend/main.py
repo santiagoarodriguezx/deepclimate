@@ -13,6 +13,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from backend.database.connection import init_db
 from backend.logging_config import configure_logging
 from backend.api.routes import router
+from backend.api.request_context import RequestIdMiddleware
 from backend.services.scheduler import periodic_worker, pipeline_jobs
 
 
@@ -65,8 +66,10 @@ app.add_middleware(
     allow_origins=[origin.strip() for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173").split(",") if origin.strip()],
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-Internal-API-Key"],
+    allow_headers=["Content-Type", "Authorization", "X-Internal-API-Key", "X-Request-ID"],
+    expose_headers=["X-Request-ID"],
 )
+app.add_middleware(RequestIdMiddleware)
 
 app.include_router(router)
 

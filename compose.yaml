@@ -21,6 +21,7 @@ services:
       DATABASE_URL: sqlite:////app/data/siata_intelligence.db
       DEEPCLIMATE_AUTO_CREATE_SCHEMA: "false"
       DEEPCLIMATE_EMBEDDED_WORKERS: "false"
+      DEEPCLIMATE_SERVICE_NAME: api
       API_HOST: 0.0.0.0
       API_PORT: "8000"
     depends_on:
@@ -46,6 +47,7 @@ services:
     environment:
       DATABASE_URL: sqlite:////app/data/siata_intelligence.db
       DEEPCLIMATE_AUTO_CREATE_SCHEMA: "false"
+      DEEPCLIMATE_SERVICE_NAME: scheduler
     command: ["python", "-m", "backend.scheduler_main"]
     depends_on:
       api:
