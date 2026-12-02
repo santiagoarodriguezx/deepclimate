@@ -7,7 +7,7 @@ Enforces that stale data is never misrepresented as real-time.
 import datetime
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 from backend.database.models import Station, Observation
 
 INVALID_OBSERVATION_QUALITY = (
@@ -49,7 +49,15 @@ class FreshnessMonitor:
             Observation.variable_id == variable_id,
             Observation.quality_status.notin_(INVALID_OBSERVATION_QUALITY),
         ).order_by(desc(Observation.observed_at)).first()
+        return self._format_station_freshness(station_id, variable_id, obs, now)
 
+    def _format_station_freshness(
+        self,
+        station_id: str,
+        variable_id: str,
+        obs: Observation | None,
+        now: datetime.datetime,
+    ) -> Dict[str, Any]:
         if not obs:
             return {
                 "station_id": station_id,
@@ -107,6 +115,20 @@ class FreshnessMonitor:
         stations = query.all()
         now = datetime.datetime.utcnow()
 
+        latest_by_station = self.db.query(
+            Observation.station_id,
+            func.max(Observation.observed_at).label("observed_at"),
+        ).filter(
+            Observation.variable_id == variable_id,
+            Observation.quality_status.notin_(INVALID_OBSERVATION_QUALITY),
+        ).group_by(Observation.station_id).subquery()
+        latest_observations = self.db.query(Observation).join(
+            latest_by_station,
+            (Observation.station_id == latest_by_station.c.station_id)
+            & (Observation.observed_at == latest_by_station.c.observed_at),
+        ).filter(Observation.variable_id == variable_id).all()
+        observations_by_station = {observation.station_id: observation for observation in latest_observations}
+
         station_reports = []
         counts = {
             "HEALTHY": 0,
@@ -120,7 +142,9 @@ class FreshnessMonitor:
         counted_lags = 0
 
         for st in stations:
-            rep = self.check_station_freshness(st.id, variable_id)
+            rep = self._format_station_freshness(
+                st.id, variable_id, observations_by_station.get(st.id), now,
+            )
             rep["station_name"] = st.name
             rep["municipality"] = st.municipality
             counts[rep["status"]] += 1
