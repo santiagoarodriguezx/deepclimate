@@ -25,13 +25,12 @@ export function PredictionsCenter() {
   const available = runs.filter((run) => run.status === "available" && run.forecast.length > 0);
   const selected = available.find((run) => run.id === selectedRunId) ?? available[0];
   const stationName = new Map(data.stations.map((station) => [station.id, station.name]));
-  const statusCounts = countBy(runs.map((run) => run.status));
 
   return <div className="space-y-5">
     <PageHeading
       eyebrow="PREDICCIÓN · MODELOS ENTRENADOS"
       title="Pronósticos con validación."
-      description="Solo se publican pronósticos de modelos entrenados y evaluados temporalmente. Si la serie no alcanza el mínimo, la plataforma lo declara en lugar de inventar una predicción."
+      description="Cada horizonte se entrena y valida por separado con ventanas temporales recursivas. Los horizontes 48 y 72 h son experimentales; la plataforma no muestra bandas sin calibración."
       action={<Badge><BrainCircuit className="size-3" /> {data.models.length} modelos</Badge>}
     />
 
@@ -45,7 +44,7 @@ export function PredictionsCenter() {
 
     <Card>
       <CardHeader>
-        <div><p className="eyebrow">PRONÓSTICO AUTOMÁTICO</p><h2 className="mt-1.5 text-base font-medium">Horizontes 24 / 48 / 72 h</h2></div>
+        <div><p className="eyebrow">PRONÓSTICO AUTOMÁTICO</p><h2 className="mt-1.5 text-base font-medium">Horizontes validados por separado</h2></div>
         {available.length > 0 ? <Select aria-label="Seleccionar pronóstico" value={String(selected?.id ?? "")} onChange={(event) => setSelectedRunId(Number(event.target.value))}>
           {available.map((run) => <option key={run.id} value={run.id}>{stationName.get(run.station_id) ?? run.station_id} · {variableMeta(run.variable_id).label} · {run.horizon_hours} h</option>)}
         </Select> : <Badge>Sin pronósticos</Badge>}
@@ -54,13 +53,13 @@ export function PredictionsCenter() {
         {selected ? <>
           <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-[var(--muted)]">
             <span>{stationName.get(selected.station_id) ?? selected.station_id}</span>
-            <span>{variableMeta(selected.variable_id).label} · {selected.horizon_hours} h</span>
+            <span>{variableMeta(selected.variable_id).label} · {selected.horizon_hours} h{selected.experimental ? " · experimental" : ""}</span>
             <span>Generado {formatDate(selected.generated_at)}</span>
             {selected.metrics.mae != null && <span>MAE {formatValue(selected.metrics.mae, 2)} {variableMeta(selected.variable_id).unit}</span>}
           </div>
           <ForecastChart points={selected.forecast} variable={selected.variable_id} />
-          <p className="mt-2 text-[10px] leading-4 text-[var(--muted)]">Intervalos derivados del error de validación temporal del modelo; no son garantías ni probabilidades calibradas.</p>
-        </> : <EmptyState title="Aún no hay pronósticos publicados" detail={`${statusCounts.model_not_trained ?? 0} ejecuciones esperan un modelo entrenado. El screening exige una serie horaria suficiente por estación; no se rebaja el mínimo para forzar resultados.`} />}
+          <p className="mt-2 text-[10px] leading-4 text-[var(--muted)]">Estimación puntual sin intervalo calibrado. La validación usa tres ventanas walk-forward y exige superar persistencia, seasonal naive y el campeón del mismo horizonte.</p>
+        </> : <EmptyState title="Aún no hay pronósticos publicados" detail={`${runs.filter((run) => run.status !== "available").length} ejecuciones siguen pendientes o no superaron la validación. Consulta el estado por estación y horizonte; no se rebaja el mínimo para forzar resultados.`} />}
       </CardContent>
     </Card>
 
@@ -72,7 +71,7 @@ export function PredictionsCenter() {
           <tbody>{runs.slice(0, 60).map((run) => <tr key={run.id}>
             <td><Link className="font-medium hover:underline" href={`/stations/${encodeURIComponent(run.station_id)}`}>{stationName.get(run.station_id) ?? run.station_id}</Link></td>
             <td>{variableMeta(run.variable_id).label}</td>
-            <td>{run.horizon_hours} h</td>
+            <td>{run.horizon_hours} h{run.experimental ? " · experimental" : ""}</td>
             <td><Badge>{statusLabel(run.status)}</Badge></td>
             <td className="max-w-[260px] text-[10px] text-[var(--muted)]">{run.reason ?? "—"}</td>
             <td className="text-[10px] text-[var(--muted)]">{formatDate(run.generated_at)}</td>
@@ -89,17 +88,16 @@ function Stat({ label, value, detail, icon: Icon }: { label: string; value: stri
   return <Card><CardContent className="flex justify-between gap-3 py-4"><div><p className="text-xs text-[var(--muted)]">{label}</p><p className="mt-2 text-lg font-medium">{value}</p><p className="mt-1 text-[10px] text-[var(--muted)]">{detail}</p></div><Icon className="mt-1 size-4 text-[var(--muted)]" /></CardContent></Card>;
 }
 
-function countBy(values: string[]) {
-  return values.reduce<Record<string, number>>((accumulator, value) => {
-    accumulator[value] = (accumulator[value] ?? 0) + 1;
-    return accumulator;
-  }, {});
-}
-
 function statusLabel(status: ForecastRun["status"]) {
   return ({
     available: "Disponible",
     model_not_trained: "Sin modelo entrenado",
+    horizon_not_validated: "Horizonte sin modelo validado",
+    insufficient_data: "Datos insuficientes",
+    insufficient_temporal_coverage: "Cobertura temporal insuficiente",
+    baseline_not_beaten: "No supera baselines",
+    candidate_rejected: "No mejora el campeón",
+    evaluation_failed: "Evaluación no disponible",
     stale_data: "Datos antiguos",
     station_not_found: "Estación no encontrada",
     empty: "Sin datos",

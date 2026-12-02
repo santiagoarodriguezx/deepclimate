@@ -73,12 +73,13 @@ export type ModelRun = {
   model_name: string;
   station_id: string;
   variable_id: string;
+  horizon_hours: number | null;
   trained_at: string;
   training_points: number;
   validation_points: number;
   train_start: string;
   train_end: string;
-  metrics: Record<string, number | null>;
+  metrics: Record<string, number | number[] | null>;
 };
 
 export type Forecast = {
@@ -91,8 +92,10 @@ export type Forecast = {
   trained_at?: string;
   generated_at?: string;
   horizon_hours?: number;
+  uncertainty_status?: string;
+  experimental?: boolean;
   metrics?: Record<string, number | null>;
-  forecast: Array<{ timestamp: string; prediction: number; lower: number; upper: number }>;
+  forecast: Array<{ timestamp: string; prediction: number }>;
 };
 
 export type ForecastRun = {
@@ -105,7 +108,25 @@ export type ForecastRun = {
   status: string;
   reason: string | null;
   metrics: Record<string, number | null>;
-  forecast: Array<{ timestamp: string; prediction: number; lower: number; upper: number }>;
+  forecast: Array<{ timestamp: string; prediction: number }>;
+  experimental: boolean;
+  uncertainty_status: string;
+};
+
+export type TrainingEligibility = {
+  station_id: string;
+  variable_id: string;
+  horizon_hours: number;
+  status: string;
+  reason: string;
+  available_observations: number;
+  required_observations: number;
+  temporal_coverage_hours: number;
+  observed_time_span_hours: number;
+  last_valid_observation: string | null;
+  invalid_timestamp_count: number;
+  missing_variables: string[];
+  next_evaluation: string;
 };
 
 export type ShortTermForecast = {

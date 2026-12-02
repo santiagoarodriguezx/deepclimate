@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { BrainCircuit, CircleAlert, FlaskConical, Layers3 } from "lucide-react";
-import { useClusters, useDashboard } from "@/lib/hooks/use-siata";
+import { useClusters, useDashboard, useTrainingEligibility } from "@/lib/hooks/use-siata";
 import type { ClusterGroup, ModelRun } from "@/lib/types";
 import { variableMeta } from "@/lib/types";
 import { formatDate, formatValue } from "@/lib/utils";
@@ -12,15 +13,21 @@ import { Badge } from "@/components/ui/badge";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 
 export function ModelsCenter() {
+  const [stationSelection, setStationSelection] = useState("");
+  const [selectedHorizon, setSelectedHorizon] = useState(24);
   const dashboard = useDashboard();
   const clusters = useClusters();
+  const candidateStation = dashboard.data?.stations.find((station) => station.station_type === "air_quality")?.id ?? "";
+  const selectedStation = stationSelection || candidateStation;
+  const eligibility = useTrainingEligibility(selectedStation, "PM25", selectedHorizon);
   if (dashboard.isLoading) return <LoadingState label="Cargando el laboratorio de modelos" />;
   if (dashboard.error || !dashboard.data) return <ErrorState message={dashboard.error?.message ?? "No se pudo leer el registro de modelos."} retry={() => void dashboard.refetch()} />;
   const data = dashboard.data;
   const stationName = new Map(data.stations.map((station) => [station.id, station.name]));
   const runs = data.model_forecasts;
   const available = runs.filter((run) => run.status === "available").length;
-  const waiting = runs.filter((run) => run.status === "model_not_trained").length;
+  const waiting = runs.filter((run) => run.status !== "available").length;
+  const airStations = data.stations.filter((station) => station.station_type === "air_quality");
 
   return <div className="space-y-5">
     <PageHeading
@@ -33,7 +40,7 @@ export function ModelsCenter() {
     <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Resumen de modelos">
       <Stat label="Modelos entrenados" value={String(data.models.length)} detail="Con partición temporal y métricas" icon={BrainCircuit} />
       <Stat label="Pronósticos disponibles" value={String(available)} detail={`${runs.length} ejecuciones evaluadas`} icon={FlaskConical} />
-      <Stat label="En espera de datos" value={String(waiting)} detail="Estaciones sin serie suficiente" icon={Layers3} />
+      <Stat label="Pronósticos no disponibles" value={String(waiting)} detail="Cobertura, validación o modelo pendientes" icon={Layers3} />
       <Stat label="Agrupamientos" value={clusters.data ? String(clusters.data.n_clusters) : "—"} detail={clusters.data?.status === "available" ? "Exploratorio, PM2.5 actual" : "Sin datos suficientes"} icon={Layers3} />
     </section>
 
@@ -41,11 +48,12 @@ export function ModelsCenter() {
       <CardHeader><div><p className="eyebrow">REGISTRO DE MODELOS</p><h2 className="mt-1.5 text-base font-medium">Modelos con validación temporal</h2></div><Badge>{data.models.length}</Badge></CardHeader>
       <CardContent className="pt-4">
         {data.models.length ? <div className="overflow-x-auto"><table className="data-table min-w-[820px]">
-          <thead><tr><th>Modelo</th><th>Estación</th><th>Variable</th><th>Entrenamiento</th><th>Puntos</th><th>Métricas</th><th>Entrenado</th></tr></thead>
+          <thead><tr><th>Modelo</th><th>Estación</th><th>Variable</th><th>Horizonte</th><th>Entrenamiento</th><th>Puntos</th><th>Métricas</th><th>Entrenado</th></tr></thead>
           <tbody>{data.models.map((model) => <tr key={model.id}>
             <td className="font-medium">{model.model_name}</td>
             <td><Link className="hover:underline" href={`/stations/${encodeURIComponent(model.station_id)}`}>{stationName.get(model.station_id) ?? model.station_id}</Link></td>
             <td>{variableMeta(model.variable_id).label}</td>
+            <td>{model.horizon_hours == null ? "Sin validar" : `${model.horizon_hours} h${model.horizon_hours >= 48 ? " · experimental" : ""}`}</td>
             <td className="text-[10px] text-[var(--muted)]">{formatDate(model.train_start)} → {formatDate(model.train_end)}</td>
             <td className="text-[10px]">{model.training_points} / {model.validation_points}</td>
             <td className="text-[10px]">{formatMetrics(model)}</td>
@@ -56,6 +64,37 @@ export function ModelsCenter() {
           <Link href="/predictions" className="text-[11px] text-[var(--muted)] underline-offset-4 hover:text-[var(--fg)] hover:underline">Ver estado de los pronósticos →</Link>
           <Link href="/sources" className="text-[11px] text-[var(--muted)] underline-offset-4 hover:text-[var(--fg)] hover:underline">Revisar continuidad de fuentes →</Link>
         </div>}
+      </CardContent>
+    </Card>
+
+    <Card>
+      <CardHeader>
+        <div><p className="eyebrow">ELEGIBILIDAD DE ENTRENAMIENTO</p><h2 className="mt-1.5 text-base font-medium">Requisitos por estación y horizonte</h2></div>
+        <Badge>{selectedHorizon >= 48 ? "Experimental" : "Operativo"}</Badge>
+      </CardHeader>
+      <CardContent className="space-y-4 pt-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1.5 text-[11px] text-[var(--muted)]" htmlFor="eligibility-station">
+            Estación
+            <select id="eligibility-station" value={selectedStation} onChange={(event) => setStationSelection(event.target.value)} className="min-h-10 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-[var(--fg)]" disabled={!airStations.length}>
+              {airStations.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1.5 text-[11px] text-[var(--muted)]" htmlFor="eligibility-horizon">
+            Horizonte
+            <select id="eligibility-horizon" value={selectedHorizon} onChange={(event) => setSelectedHorizon(Number(event.target.value))} className="min-h-10 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-[var(--fg)]">
+              <option value={24}>24 horas</option><option value={48}>48 horas · experimental</option><option value={72}>72 horas · experimental</option>
+            </select>
+          </label>
+        </div>
+        {eligibility.isLoading ? <LoadingState label="Calculando cobertura continua" /> : eligibility.error
+          ? <ErrorState message={eligibility.error.message} retry={() => void eligibility.refetch()} />
+          : eligibility.data ? <div className="rounded-xl border border-[var(--line)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2"><Badge>{eligibilityLabel(eligibility.data.status)}</Badge><span className="text-[10px] text-[var(--muted)]">{eligibility.data.available_observations} / {eligibility.data.required_observations} horas consecutivas</span></div>
+            <p className="mt-2 text-xs leading-5">{eligibility.data.reason}</p>
+            <p className="mt-2 text-[10px] text-[var(--muted)]">Última observación válida: {eligibility.data.last_valid_observation ? formatDate(eligibility.data.last_valid_observation) : "sin datos"} · Próxima evaluación: {formatDate(eligibility.data.next_evaluation)}</p>
+          </div> : <EmptyState title="No hay estación disponible" detail="Se necesita una estación activa de calidad del aire para mostrar la elegibilidad." />}
+        <p className="text-[10px] leading-4 text-[var(--muted)]">La elegibilidad mide cobertura; un resultado pendiente todavía debe superar la validación walk-forward, los dos baselines y el modelo campeón del mismo horizonte.</p>
       </CardContent>
     </Card>
 
@@ -92,7 +131,18 @@ function ClusterCard({ cluster }: { cluster: ClusterGroup }) {
 }
 
 function formatMetrics(model: ModelRun) {
-  const entries = Object.entries(model.metrics).filter(([, value]) => value != null);
+  const entries = Object.entries(model.metrics).filter((entry): entry is [string, number] => typeof entry[1] === "number");
   if (!entries.length) return "—";
   return entries.map(([key, value]) => `${key.toUpperCase()} ${formatValue(value, 2)}`).join(" · ");
+}
+
+function eligibilityLabel(status: string) {
+  const labels: Record<string, string> = {
+    training_pending: "Pendiente de evaluación estadística",
+    insufficient_data: "Datos insuficientes",
+    insufficient_temporal_coverage: "Cobertura temporal insuficiente",
+    invalid_observation_timestamps: "Timestamps inválidos",
+    evaluation_failed: "Evaluación no disponible",
+  };
+  return labels[status] ?? status.replaceAll("_", " ");
 }

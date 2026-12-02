@@ -68,7 +68,7 @@ export function StationDetail({ stationId }: { stationId: string }) {
           <div className="grid grid-cols-3 gap-2">
             {([24, 48, 72] as const).map((hours) => <ForecastHorizon key={hours} hours={hours} record={stationForecasts.find((item) => item.horizon_hours === hours)} />)}
           </div>
-          {forecastIsFresh && forecast72 ? <div className="mt-4"><ForecastChart points={forecast72.forecast} variable="PM25" /><p className="mt-2 text-[10px] text-[var(--muted)]">Modelo #{forecast72.model_run_id} · generado automáticamente {formatDate(forecast72.generated_at)} · los intervalos reflejan error de validación, no una garantía probabilística.</p></div> : <p className="mt-4 rounded-lg border border-dashed border-[var(--line)] px-3 py-3 text-xs leading-5 text-[var(--muted)]">El worker evalúa y publica pronósticos automáticamente cuando hay datos recientes y un modelo validado.</p>}
+          {forecastIsFresh && forecast72 ? <div className="mt-4"><ForecastChart points={forecast72.forecast} variable="PM25" /><p className="mt-2 text-[10px] text-[var(--muted)]">Modelo #{forecast72.model_run_id} · generado automáticamente {formatDate(forecast72.generated_at)} · horizonte experimental; incertidumbre no calibrada.</p></div> : <p className="mt-4 rounded-lg border border-dashed border-[var(--line)] px-3 py-3 text-xs leading-5 text-[var(--muted)]">El worker evalúa y publica pronósticos automáticamente cuando hay datos recientes y un modelo validado.</p>}
         </>}
       </CardContent></Card>
       <Card><CardHeader><div><p className="eyebrow">HISTORIAL DE ENTRENAMIENTO</p><h3 className="mt-1.5 text-base font-medium">Versiones registradas</h3></div></CardHeader><CardContent className="pt-4">

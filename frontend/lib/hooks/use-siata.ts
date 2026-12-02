@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   getAnomalies, getAutomaticForecasts, getClusters, getDashboard, getEvents, getFreshness, getGibsLayers, getHealth,
   getJevDecisions, getLatest, getRegionalForecast, getRegionalHistory, getRuns, getSeries, getSources, getStations,
-  getTemporalAnomalies,
+  getTemporalAnomalies, getTrainingEligibility,
 } from "@/lib/api";
 
 export function useDashboard() {
@@ -86,6 +86,14 @@ export function useModelRuns(station: string, variable: string) {
   return useQuery({
     queryKey: ["model-runs", station, variable],
     queryFn: () => getRuns(station, variable),
+    enabled: Boolean(station),
+    staleTime: 60_000,
+  });
+}
+export function useTrainingEligibility(station: string, variable: string, horizonHours: number) {
+  return useQuery({
+    queryKey: ["training-eligibility", station, variable, horizonHours],
+    queryFn: () => getTrainingEligibility(station, variable, horizonHours),
     enabled: Boolean(station),
     staleTime: 60_000,
   });

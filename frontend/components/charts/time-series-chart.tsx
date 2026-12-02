@@ -82,7 +82,7 @@ export function TimeSeriesChart({
   return <div className="min-h-[290px]" role="img" aria-label={`${meta.label} ${label ? `de ${label}` : "histórica"}`}><EChart option={option} style={{ height: 310, width: "100%" }} notMerge lazyUpdate /></div>;
 }
 
-export function ForecastChart({ points, variable }: { points: Array<{ timestamp: string; prediction: number; lower: number; upper: number }>; variable: string }) {
+export function ForecastChart({ points, variable }: { points: Array<{ timestamp: string; prediction: number }>; variable: string }) {
   const dark = useDarkTheme();
   if (!points.length) return <EmptyState title="Sin pronóstico disponible" detail="Entrena el modelo con una serie horaria suficiente para generar un pronóstico." />;
   const meta = variableMeta(variable);
@@ -91,8 +91,7 @@ export function ForecastChart({ points, variable }: { points: Array<{ timestamp:
   const grid = dark ? "#2a2a29" : "#e9e9e6";
   const option: EChartsOption = {
     animationDuration: 350,
-    legend: { bottom: 0, textStyle: { color: muted, fontSize: 10 }, itemWidth: 12, itemHeight: 3 },
-    grid: { left: 52, right: 20, top: 24, bottom: 48 },
+    grid: { left: 52, right: 20, top: 24, bottom: 24 },
     tooltip: {
       trigger: "axis",
       backgroundColor: dark ? "#171717" : "#fff",
@@ -102,13 +101,22 @@ export function ForecastChart({ points, variable }: { points: Array<{ timestamp:
     },
     xAxis: { type: "category", data: points.map((p) => p.timestamp), axisLabel: { color: muted, fontSize: 9 }, axisLine: { lineStyle: { color: dark ? "#41413e" : "#cecec8" } } },
     yAxis: { type: "value", name: meta.unit, axisLabel: { color: muted, fontSize: 10 }, splitLine: { lineStyle: { color: grid } } },
-    series: [
-      { name: "Predicción", type: "line", data: points.map((p) => p.prediction), smooth: 0.2, symbol: "none", lineStyle: { color: ink, width: 2.2 }, itemStyle: { color: ink } },
-      { name: "Límite superior", type: "line", data: points.map((p) => p.upper), symbol: "none", lineStyle: { color: "#8a8a85", type: "dashed", width: 1 } },
-      { name: "Límite inferior", type: "line", data: points.map((p) => p.lower), symbol: "none", lineStyle: { color: "#8a8a85", type: "dashed", width: 1 } },
-    ],
+    series: [{ name: "Predicción", type: "line", data: points.map((p) => p.prediction), smooth: 0.2, symbol: "none", lineStyle: { color: ink, width: 2.2 }, itemStyle: { color: ink } }],
   };
-  return <div className="min-h-[300px]" role="img" aria-label={`Pronóstico de ${meta.label} con límites de incertidumbre`}><EChart option={option} style={{ height: 330, width: "100%" }} notMerge lazyUpdate /></div>;
+  return <figure className="min-h-[300px]">
+    <div role="img" aria-label={`Pronóstico puntual de ${meta.label}; la incertidumbre no está calibrada`}><EChart option={option} style={{ height: 330, width: "100%" }} notMerge lazyUpdate /></div>
+    <figcaption className="mt-2 text-[10px] text-[var(--muted)]">Estimación puntual; no hay intervalos de incertidumbre calibrados para este modelo.</figcaption>
+    <details className="mt-3 rounded-lg border border-[var(--line)] px-3 py-2">
+      <summary className="cursor-pointer text-[11px] font-medium">Consultar tabla de valores</summary>
+      <div className="mt-2 max-h-64 overflow-auto">
+        <table className="data-table min-w-[360px]">
+          <caption className="sr-only">Valores horarios del pronóstico puntual de {meta.label}</caption>
+          <thead><tr><th scope="col">Hora válida</th><th scope="col">Predicción ({meta.unit})</th></tr></thead>
+          <tbody>{points.map((point) => <tr key={point.timestamp}><td>{point.timestamp}</td><td>{formatValue(point.prediction, 2)}</td></tr>)}</tbody>
+        </table>
+      </div>
+    </details>
+  </figure>;
 }
 
 export function RegionalForecastChart({ points, variable, unit }: {

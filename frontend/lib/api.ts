@@ -2,7 +2,7 @@ import { z } from "zod";
 import type {
   AgentAnswer, AutomaticForecasts, ClustersResponse, EnvironmentalEvent, Freshness, GibsLayers, Health, JevDecision,
   DashboardSnapshot, ModelRun, Observation, RegionalForecast, RegionalHistory, SourceCatalog, SpatialAnomaliesResponse, Station,
-  TemporalAnomaliesResponse, TimeSeries,
+  TemporalAnomaliesResponse, TimeSeries, TrainingEligibility,
 } from "@/lib/types";
 
 const stationSchema = z.object({
@@ -53,6 +53,8 @@ export const getRegionalHistory = (variable: string, days = 7) =>
   api<RegionalHistory>(`/api/regional/history?variable_id=${encodeURIComponent(variable)}&days=${days}`);
 export const getRuns = (station: string, variable: string, limit = 20) =>
   api<ModelRun[]>(`/api/ml/models?station_id=${encodeURIComponent(station)}&variable_id=${encodeURIComponent(variable)}&limit=${limit}`);
+export const getTrainingEligibility = (station: string, variable: string, horizonHours: number) =>
+  api<TrainingEligibility>(`/api/ml/training-eligibility?station_id=${encodeURIComponent(station)}&variable_id=${encodeURIComponent(variable)}&horizon_hours=${horizonHours}`);
 export const getAutomaticForecasts = (station?: string, variable = "PM25") =>
   api<AutomaticForecasts>(
     `/api/ml/forecasts?variable_id=${encodeURIComponent(variable)}${station ? `&station_id=${encodeURIComponent(station)}` : ""}`,
