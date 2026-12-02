@@ -36,7 +36,7 @@ def ingestion_failure_count(db: Session, source_id: str) -> int:
     ).order_by(SourceRun.finished_at.desc(), SourceRun.id.desc()).limit(10).all()
     failures = 0
     for (status,) in recent:
-        if status != "failed":
+        if status not in {"failed", "partial"}:
             break
         failures += 1
     return failures

@@ -79,10 +79,10 @@ def _seconds_until_due(source_id: str, interval_seconds: int) -> float:
     if not recent or recent[0].finished_at is None:
         return 0
     last = recent[0]
-    if last.status == "failed":
+    if last.status in {"failed", "partial"}:
         failure_streak = 0
         for run in recent:
-            if run.status != "failed":
+            if run.status not in {"failed", "partial"}:
                 break
             failure_streak += 1
         base_wait = min(3600, 60 * (2 ** min(max(0, failure_streak - 1), 6)))
@@ -202,9 +202,15 @@ async def periodic_worker(
                     logger.exception("Job failed after lease loss source=%s", source_id)
                 continue
             result = await task
-            state.status = "idle"
             state.last_status = str(result.get("status")) if result else None
-            state.last_error = None
+            unsuccessful = state.last_status in {"failed", "partial"}
+            if unsuccessful:
+                state.failures += 1
+            state.status = "degraded" if state.last_status == "partial" else "failed" if state.last_status == "failed" else "idle"
+            error_detail = result.get("error_message") or result.get("reason")
+            if not error_detail and unsuccessful and result.get("errors"):
+                error_detail = str(result["errors"])[:300]
+            state.last_error = str(error_detail)[:300] if error_detail else None
             logger.info(
                 "Scheduled pipeline job finished source=%s status=%s records=%s",
                 source_id, result.get("status"), result.get("records_count", result.get("records", 0)),
