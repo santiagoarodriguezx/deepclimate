@@ -132,6 +132,10 @@ Abre `http://127.0.0.1:3000`; FastAPI sirve `/docs` en `http://127.0.0.1:8000/do
 
 Las variables completas y valores seguros están en `.env.example` y `frontend/.env.local.example`.
 
+Para habilitar Jev, configura una clave interna aleatoria y larga con el mismo valor en el entorno del backend y en `frontend/.env.local`. Configura además en el frontend `DEEPCLIMATE_AGENT_USERNAME`, `DEEPCLIMATE_AGENT_PASSWORD` y `DEEPCLIMATE_PUBLIC_ORIGIN` con el origen exacto de la página, incluido el puerto. En la página de Jev, usa «Iniciar sesión en Jev». Sin configuración, el acceso permanece deshabilitado. Nunca incluyas estas credenciales en variables `NEXT_PUBLIC_*` ni en Git.
+
+Esta autenticación compartida es adecuada solo para instalaciones restringidas; no ofrece cuentas individuales, cierre de sesión fiable ni MFA. Fuera de loopback requiere HTTPS y un proxy con límites de solicitudes y protección de credenciales; mantén FastAPI accesible solo desde servicios confiables. Los límites internos son por proceso y no coordinan múltiples instancias. El acceso y el flujo de autenticación requieren validación antes de desplegar.
+
 | Variable | Uso |
 |---|---|
 | `DATABASE_URL` | SQLAlchemy; por defecto SQLite local bajo `data/`. |
