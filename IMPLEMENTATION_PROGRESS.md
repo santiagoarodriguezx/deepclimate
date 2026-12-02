@@ -119,3 +119,18 @@ Commits: `9f69b2e`, `b7995da`, `152ee74`, `19c7360`, `1aa9e30`, `e501f8f` and th
   until user authentication, internal authorization and abuse controls are in place.
 - Verification: 48 backend tests passed; `python -m compileall -q backend tests`
   passed. Frontend and external integrations were not checked in this continuation.
+
+## Continuation without tests — 2026-12-02
+
+- `bf84d13`: require an internal credential for agent queries, with a local
+  per-process request budget and fail-closed behavior when unconfigured.
+- `746d108`, `d36f5fc`, `d758aad`: add a same-origin Next.js agent proxy with
+  separate shared user authentication, request size limit, timeout and sign-in.
+- `aec0ea8`, `8e6be1f`: document environment configuration and deployment limits.
+- `88ab816`: enable gzip for larger API responses; impact has not been measured.
+- This is shared Basic authentication, not individual accounts or MFA. HTTPS and
+  proxy-level rate limiting are required outside loopback; in-process limits do
+  not coordinate instances. The new access flow has not been validated.
+- No tests were added or executed in this continuation, as requested. The
+  broader implementation, including per-sheet historical checkpoints, fencing,
+  calibrated uncertainty, migrations and deployment readiness, remains open.
