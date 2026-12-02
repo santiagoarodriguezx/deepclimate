@@ -79,6 +79,23 @@ def _release_lease(job_id: str, owner_id: str) -> None:
         ).update({"locked_until": now, "updated_at": now})
 
 
+def _renew_lease(job_id: str, owner_id: str, lease_seconds: int) -> bool:
+    """Extend the lease only while this owner still holds it.
+
+    A long-running connector (historical backfill, large archive) must not lose
+    its lease halfway through, otherwise another process could start the same
+    job. Returns False when ownership was lost, so the worker can stop.
+    """
+    now = datetime.datetime.utcnow()
+    deadline = now + datetime.timedelta(seconds=lease_seconds)
+    with get_db() as db:
+        updated = db.query(JobLease).filter(
+            JobLease.job_id == job_id,
+            JobLease.owner_id == owner_id,
+        ).update({"locked_until": deadline, "updated_at": now})
+        return updated == 1
+
+
 async def periodic_worker(
     source_id: str,
     interval_seconds: int,
@@ -89,6 +106,7 @@ async def periodic_worker(
     # Keep the recovery window short after an unclean process exit while
     # allowing a normal source request enough time to finish.
     lease_seconds = max(300, min(interval_seconds, 600))
+    renew_seconds = max(30, lease_seconds // 3)
     while True:
         delay = await asyncio.to_thread(_seconds_until_due, source_id, interval_seconds)
         if delay > 0:
@@ -97,9 +115,30 @@ async def periodic_worker(
         if not claimed:
             await asyncio.sleep(30)
             continue
+        lost = asyncio.Event()
+
+        async def heartbeat() -> None:
+            while True:
+                await asyncio.sleep(renew_seconds)
+                renewed = await asyncio.to_thread(_renew_lease, source_id, owner, lease_seconds)
+                if not renewed:
+                    logger.warning("Lease lost while running source=%s", source_id)
+                    lost.set()
+                    return
+
         task = asyncio.create_task(asyncio.to_thread(job))
+        beat = asyncio.create_task(heartbeat())
+        lost_wait = asyncio.create_task(lost.wait())
         try:
-            result = await asyncio.shield(task)
+            done, _pending = await asyncio.wait({task, lost_wait}, return_when=asyncio.FIRST_COMPLETED)
+            if lost_wait in done and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    logger.warning("Scheduled job cancelled after lease loss source=%s", source_id)
+                continue
+            result = await task
             logger.info(
                 "Scheduled pipeline job finished source=%s status=%s records=%s",
                 source_id, result.get("status"), result.get("records_count", result.get("records", 0)),
@@ -115,6 +154,9 @@ async def periodic_worker(
             # A failed run might not have reached the source-run log.
             await asyncio.sleep(60)
         finally:
+            beat.cancel()
+            lost_wait.cancel()
+            await asyncio.gather(beat, lost_wait, return_exceptions=True)
             await asyncio.to_thread(_release_lease, source_id, owner)
 
 
@@ -123,6 +165,7 @@ def pipeline_jobs() -> list[tuple[str, int, Callable[[], dict]]]:
     from backend.ingestion.external_sources import (
         run_ideam_radar_job, run_nasa_power_job, run_open_meteo_job,
     )
+    from backend.ingestion.siata.historical import run_scheduled_historical_job
     from backend.services.automl import run_auto_ml_job
     from backend.services.forecasting import run_forecast_job
     from backend.services.ingestion import run_scheduled_discovery_job, run_scheduled_siata_job
@@ -138,6 +181,8 @@ def pipeline_jobs() -> list[tuple[str, int, Callable[[], dict]]]:
         jobs.append(("siata", interval("SIATA_SYNC_INTERVAL_SECONDS", 300), run_scheduled_siata_job))
     if os.getenv("SIATA_DISCOVERY_ENABLED", "true").lower() not in {"0", "false", "no"}:
         jobs.append(("siata_discovery", interval("SIATA_DISCOVERY_INTERVAL_SECONDS", 86400), run_scheduled_discovery_job))
+    if os.getenv("SIATA_HISTORICAL_ENABLED", "true").lower() not in {"0", "false", "no"}:
+        jobs.append(("siata_historical", interval("SIATA_HISTORICAL_INTERVAL_SECONDS", 86400), run_scheduled_historical_job))
     if os.getenv("OPEN_METEO_SYNC_ENABLED", "true").lower() not in {"0", "false", "no"}:
         jobs.append(("open_meteo", interval("OPEN_METEO_SYNC_INTERVAL_SECONDS", 10800), run_open_meteo_job))
     if os.getenv("NASA_POWER_SYNC_ENABLED", "true").lower() not in {"0", "false", "no"}:
