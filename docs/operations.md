@@ -30,4 +30,4 @@ Retention is preview-first and disabled by default. Set only the desired day lim
 
 ## Logs and incident notes
 
-Set `DEEPCLIMATE_LOG_FORMAT=json` for one JSON object per line in containers. `DEEPCLIMATE_LOG_LEVEL` controls verbosity. Logs include exception classes and stack traces for service diagnosis; protect them like operational records and do not put credentials or request authorization headers in messages. During an incident, preserve the database and raw archive directory before attempting replay or repair.
+Set `DEEPCLIMATE_LOG_FORMAT=json` for one JSON object per line in containers. `DEEPCLIMATE_LOG_LEVEL` controls verbosity. API responses include `X-Request-ID`; application logs include the same request identifier, service name, level, logger and timestamp when the call is in process. Logs include exception classes and stack traces for service diagnosis; protect them like operational records and do not put credentials or request authorization headers in messages. During an incident, preserve the database and raw archive directory before attempting replay or repair.
