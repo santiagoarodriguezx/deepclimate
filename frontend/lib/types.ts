@@ -318,12 +318,20 @@ export type GibsLayer = {
   max_zoom: number | null;
   formats: string[];
   legend_url?: string | null;
+  variable?: string;
+  product?: string;
+  measurement_type?: "satellite_estimate" | "satellite_imagery";
+  unit?: string;
+  spatial_resolution?: string;
+  temporal_resolution?: string;
+  description?: string;
 };
 
 export type GibsLayers = {
   provider: string;
   checked_at: string;
   layers: GibsLayer[];
+  missing_layers?: string[];
   interpretation: string;
 };
 
