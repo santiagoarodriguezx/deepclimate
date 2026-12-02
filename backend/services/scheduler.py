@@ -245,8 +245,11 @@ def build_scheduler_status(db) -> dict:
     leases = {lease.job_id: lease for lease in db.query(JobLease).all()}
     recent_runs = db.query(SourceRun).order_by(desc(SourceRun.id)).limit(300).all()
     latest_by_source: dict[str, SourceRun] = {}
+    latest_success_by_source: dict[str, SourceRun] = {}
     for run in recent_runs:
         latest_by_source.setdefault(run.source_id, run)
+        if run.status in {"success", "empty"}:
+            latest_success_by_source.setdefault(run.source_id, run)
     process_state = {item["source_id"]: item for item in get_worker_statuses()}
     workers = []
     for source_id, interval_seconds, _job in pipeline_jobs():
@@ -263,6 +266,10 @@ def build_scheduler_status(db) -> dict:
                 "updated_at": lease.updated_at.isoformat() if lease.updated_at else None,
             } if lease else None,
             "last_run": run.to_dict() if run else None,
+            "last_successful_run": (
+                latest_success_by_source[source_id].to_dict()
+                if source_id in latest_success_by_source else None
+            ),
             "process": process_state.get(source_id),
         })
     return {
