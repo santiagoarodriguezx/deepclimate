@@ -41,7 +41,7 @@ export function ModelsCenter() {
       <Stat label="Modelos entrenados" value={String(data.models.length)} detail="Con partición temporal y métricas" icon={BrainCircuit} />
       <Stat label="Pronósticos disponibles" value={String(available)} detail={`${runs.length} ejecuciones evaluadas`} icon={FlaskConical} />
       <Stat label="Pronósticos no disponibles" value={String(waiting)} detail="Cobertura, validación o modelo pendientes" icon={Layers3} />
-      <Stat label="Agrupamientos" value={clusters.data ? String(clusters.data.n_clusters) : "—"} detail={clusters.data?.status === "available" ? "Exploratorio, PM2.5 actual" : "Sin datos suficientes"} icon={Layers3} />
+      <Stat label="Agrupamientos" value={clusters.data ? String(clusters.data.n_clusters) : "—"} detail={clusters.data?.status === "available" ? "Perfiles temporales PM2.5" : "Sin datos suficientes"} icon={Layers3} />
     </section>
 
     <Card>
@@ -100,16 +100,33 @@ export function ModelsCenter() {
 
     <Card>
       <CardHeader>
-        <div><p className="eyebrow">AGRUPAMIENTOS EXPLORATORIOS</p><h2 className="mt-1.5 text-base font-medium">Estaciones con lecturas PM2.5 similares</h2></div>
+        <div><p className="eyebrow">AGRUPAMIENTOS EXPLORATORIOS</p><h2 className="mt-1.5 text-base font-medium">Perfiles temporales de PM2.5 por estación</h2></div>
         <Badge>{clusters.data?.status === "available" ? `${clusters.data.n_clusters} grupos` : "Sin datos"}</Badge>
       </CardHeader>
       <CardContent className="pt-4">
         {clusters.isLoading ? <LoadingState label="Agrupando estaciones" /> : clusters.error || !clusters.data
           ? <ErrorState message={clusters.error?.message ?? "No se pudo consultar el agrupamiento."} retry={() => void clusters.refetch()} />
           : clusters.data.status !== "available" || !clusters.data.clusters.length
-            ? <EmptyState title="Agrupamiento no disponible" detail="Se requieren lecturas PM2.5 recientes y válidas en varias estaciones para comparar patrones." />
+          ? <EmptyState title="Agrupamiento no disponible" detail={clusters.data.reason ?? "Se requieren lecturas PM2.5 recientes y válidas en varias estaciones para comparar patrones."} />
             : <div className="grid gap-3 xl:grid-cols-3">{clusters.data.clusters.map((cluster) => <ClusterCard key={cluster.cluster_id} cluster={cluster} />)}</div>}
-        <p className="mt-3 border-t border-[var(--line)] pt-3 text-[10px] leading-4 text-[var(--muted)]">El agrupamiento usa la lectura PM2.5 más reciente por estación y describe similitud estadística; no identifica fuentes, causas ni riesgos de salud.</p>
+        {clusters.data?.diagnostics && <div className="mt-4 space-y-3 border-t border-[var(--line)] pt-3">
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-[10px] text-[var(--muted)]">
+            <span>Elegibles: {clusters.data.diagnostics.eligible_stations} / {clusters.data.data_diagnostics?.active_stations ?? clusters.data.diagnostics.candidate_stations}</span>
+            <span>Silhouette: {clusters.data.diagnostics.silhouette_score ?? "no disponible"}</span>
+            <span>Ventana: {clusters.data.data_diagnostics?.window_days ?? 7} días</span>
+            <span>Resolución: {clusters.data.data_diagnostics?.temporal_resolution ?? "horaria"}</span>
+            {clusters.data.diagnostics.imputed_values != null && <span>Valores imputados: {clusters.data.diagnostics.imputed_values}</span>}
+          </div>
+          <div className="overflow-x-auto rounded-lg border border-[var(--line)]" role="region" aria-label="Features usadas en agrupamientos" tabIndex={0}>
+            <table className="data-table min-w-[420px]">
+              <caption className="px-3 py-2 text-left text-[10px] text-[var(--muted)]">Features multivariables incluidas en el agrupamiento</caption>
+              <thead><tr><th scope="col">Feature</th><th scope="col">Método</th></tr></thead>
+              <tbody>{(clusters.data.diagnostics.features_used ?? []).map((feature) => <tr key={feature}><td>{clusterFeatureLabel(feature)}</td><td>Imputación mediana cuando falta dato · escalado estándar</td></tr>)}</tbody>
+            </table>
+          </div>
+          <p className="text-[10px] leading-4 text-[var(--muted)]">El agrupamiento es exploratorio. La puntuación silhouette describe separación matemática; no prueba causas, fuentes ni niveles de riesgo. {clusters.data.diagnostics.validation_note}</p>
+        </div>}
+        <p className="mt-3 border-t border-[var(--line)] pt-3 text-[10px] leading-4 text-[var(--muted)]">El análisis resume siete días de promedios horarios, variabilidad, percentil 95, ciclos diurnos y altitud disponible. No identifica fuentes, causas ni riesgos de salud.</p>
       </CardContent>
     </Card>
 
@@ -125,7 +142,10 @@ function ClusterCard({ cluster }: { cluster: ClusterGroup }) {
   return <article className="rounded-xl border border-[var(--line)] p-4">
     <div className="flex items-start justify-between gap-2"><h3 className="text-xs font-medium">{cluster.label}</h3><Badge>{cluster.station_count}</Badge></div>
     <p className="mt-2 text-lg font-medium">{formatValue(cluster.avg_pm25)} <span className="text-[11px] text-[var(--muted)]">µg/m³ PM2.5 medio</span></p>
-    <ul className="mt-2 space-y-1 text-[10px] text-[var(--muted)]">{cluster.stations.slice(0, 8).map((station) => <li key={station.station_id} className="flex justify-between gap-2"><span className="truncate">{station.station_name}</span><span className="shrink-0 font-mono">{formatValue(station.pm25)}</span></li>)}</ul>
+    <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-y border-[var(--line)] py-3 text-[9px]">
+      {Object.entries(cluster.feature_means).map(([feature, value]) => <div key={feature} className="flex justify-between gap-2"><dt className="text-[var(--muted)]">{clusterFeatureLabel(feature)}</dt><dd className="shrink-0 font-mono">{formatValue(value, 2)}{feature === "altitude_m" ? " m" : ""}</dd></div>)}
+    </dl>
+    <ul className="mt-3 space-y-1 text-[10px] text-[var(--muted)]">{cluster.stations.slice(0, 8).map((station) => <li key={station.station_id} className="flex justify-between gap-2"><span className="truncate">{station.station_name}</span><span className="shrink-0 font-mono">{formatValue(station.pm25)} µg/m³</span></li>)}</ul>
     {cluster.stations.length > 8 && <p className="mt-1 text-[9px] text-[var(--muted)]">+{cluster.stations.length - 8} estaciones</p>}
   </article>;
 }
@@ -145,4 +165,15 @@ function eligibilityLabel(status: string) {
     evaluation_failed: "Evaluación no disponible",
   };
   return labels[status] ?? status.replaceAll("_", " ");
+}
+
+function clusterFeatureLabel(feature: string) {
+  return ({
+    mean_pm25: "Promedio PM2.5",
+    std_pm25: "Variabilidad PM2.5",
+    p95_pm25: "Percentil 95 PM2.5",
+    morning_mean_pm25: "Promedio local 06–10 h",
+    evening_mean_pm25: "Promedio local 16–20 h",
+    altitude_m: "Altitud de estación",
+  } as Record<string, string>)[feature] ?? feature;
 }

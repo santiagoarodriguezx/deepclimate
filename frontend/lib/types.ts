@@ -416,8 +416,16 @@ export type TemporalAnomaliesResponse = {
 export type ClusterStation = {
   station_id: string;
   station_name: string;
-  municipality: string;
+  municipality: string | null;
   pm25: number;
+  current_pm25?: number;
+  mean_pm25?: number;
+  std_pm25?: number;
+  p95_pm25?: number;
+  morning_mean_pm25?: number;
+  evening_mean_pm25?: number;
+  altitude_m?: number;
+  hourly_points?: number;
 };
 
 export type ClusterGroup = {
@@ -426,13 +434,42 @@ export type ClusterGroup = {
   description: string;
   station_count: number;
   avg_pm25: number;
+  feature_means: Record<string, number>;
   stations: ClusterStation[];
+};
+
+export type ClusterDiagnostics = {
+  candidate_stations: number;
+  eligible_stations: number;
+  requested_clusters: number;
+  feature_pipeline: string;
+  features_used?: string[];
+  features_omitted?: string[];
+  unique_feature_rows?: number;
+  effective_clusters?: number;
+  imputed_values?: number;
+  silhouette_score?: number | null;
+  inertia?: number;
+  validation_note?: string;
+  missing_columns?: string[];
 };
 
 export type ClustersResponse = {
   status: "available" | "insufficient_data";
+  reason?: string;
   n_clusters: number;
   clusters: ClusterGroup[];
+  diagnostics?: ClusterDiagnostics;
+  data_diagnostics?: {
+    window_days: number;
+    minimum_hourly_points: number;
+    active_stations: number;
+    stations_with_observations: number;
+    eligible_stations: number;
+    excluded_stations: Array<{ station_id: string; reason: string; hourly_points: number }>;
+    temporal_resolution: string;
+    quality_filter: string;
+  };
 };
 
 export type AutomaticForecasts = {

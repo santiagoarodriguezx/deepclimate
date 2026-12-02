@@ -19,6 +19,7 @@ from backend.monitoring.freshness import FreshnessMonitor, INVALID_OBSERVATION_Q
 from backend.agent.jev import JevAgent
 from backend.agent.tools.env_tools import EnvironmentalToolKit
 from backend.services.dashboard import build_dashboard_snapshot
+from backend.services.clustering import build_station_features
 from backend.services.scheduler import build_scheduler_status
 from backend.services.source_catalog import get_source_catalog
 from backend.services.gibs import get_gibs_layers
@@ -259,16 +260,10 @@ def get_correlations(
 
 @router.get("/ml/clusters")
 def get_clusters(db: Session = Depends(get_db_session)):
-    repo = EnvironmentalRepository(db)
-    features = [
-        {"station_id": row["station_id"], "station_name": row["station_name"],
-         "municipality": row["municipality"], "current_pm25": row["value"]}
-        for row in repo.get_latest_by_variable("PM25")
-        if row["station_type"] == "air_quality" and row["quality_status"] not in INVALID_OBSERVATION_QUALITY
-        and is_recent_observation(row.get("observed_at"))
-    ]
+    features, data_diagnostics = build_station_features(db)
     toolkit = EnvironmentalToolKit(db)
-    return toolkit.clustering_engine.cluster_stations(features)
+    result = toolkit.clustering_engine.cluster_stations(features)
+    return {**result, "data_diagnostics": data_diagnostics}
 
 
 @router.post("/agent/query", dependencies=[Depends(require_agent_access)])
