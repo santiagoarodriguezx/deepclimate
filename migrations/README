@@ -1,0 +1,9 @@
+DeepClimate schema migrations.
+
+Create an empty database with `uv run alembic upgrade head`.
+
+Existing databases are never automatically stamped. Back up the database,
+compare every table and index against the revision, and only then consider
+`uv run alembic stamp head`. The initial migration deliberately refuses to
+create tables over any existing schema. Its downgrade is intentionally blocked
+because dropping the initial schema would destroy application data.

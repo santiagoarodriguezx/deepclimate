@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, CalendarClock, Clock3, Gauge, MapPin, Wind, type LucideIcon } from "lucide-react";
-import { api, getAnomalies, getAutomaticForecasts, getLatest, getRuns, getSeries } from "@/lib/api";
+import { api, getAutomaticForecasts, getLatest, getRuns, getSeries, getTemporalAnomalies } from "@/lib/api";
 import type { ForecastRun, ModelRun, Station } from "@/lib/types";
 import { VARIABLES, variableMeta } from "@/lib/types";
-import { formatDate, formatValue, isRecent } from "@/lib/utils";
+import { formatDate, formatMetric, formatValue, isRecent } from "@/lib/utils";
 import { PageHeading } from "@/components/dashboard/page-heading";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -21,7 +21,7 @@ export function StationDetail({ stationId }: { stationId: string }) {
   const stationQuery = useQuery({ queryKey: ["station", stationId], queryFn: () => api<Station>(`/api/stations/${encodeURIComponent(stationId)}`) });
   const latestQuery = useQuery({ queryKey: ["latest", variable], queryFn: () => getLatest(variable), staleTime: 30_000 });
   const seriesQuery = useQuery({ queryKey: ["series", stationId, variable, days], queryFn: () => getSeries(stationId, variable, days), enabled: Boolean(stationId) });
-  const anomalyQuery = useQuery({ queryKey: ["anomalies", stationId, variable], queryFn: () => getAnomalies(variable, stationId), enabled: variable === "PM25" });
+  const anomalyQuery = useQuery({ queryKey: ["anomalies", stationId, variable], queryFn: () => getTemporalAnomalies(stationId, variable), enabled: variable === "PM25" });
   const runsQuery = useQuery({ queryKey: ["models", stationId, "PM25"], queryFn: () => getRuns(stationId, "PM25", 5), enabled: variable === "PM25" });
   const reading = latestQuery.data?.find((item) => item.station_id === stationId);
   const recent = reading && isRecent(reading.observed_at) && reading.quality_status === "good";
@@ -68,7 +68,7 @@ export function StationDetail({ stationId }: { stationId: string }) {
           <div className="grid grid-cols-3 gap-2">
             {([24, 48, 72] as const).map((hours) => <ForecastHorizon key={hours} hours={hours} record={stationForecasts.find((item) => item.horizon_hours === hours)} />)}
           </div>
-          {forecastIsFresh && forecast72 ? <div className="mt-4"><ForecastChart points={forecast72.forecast} variable="PM25" /><p className="mt-2 text-[10px] text-[var(--muted)]">Modelo #{forecast72.model_run_id} · generado automáticamente {formatDate(forecast72.generated_at)} · los intervalos reflejan error de validación, no una garantía probabilística.</p></div> : <p className="mt-4 rounded-lg border border-dashed border-[var(--line)] px-3 py-3 text-xs leading-5 text-[var(--muted)]">El worker evalúa y publica pronósticos automáticamente cuando hay datos recientes y un modelo validado.</p>}
+          {forecastIsFresh && forecast72 ? <div className="mt-4"><ForecastChart points={forecast72.forecast} variable="PM25" /><p className="mt-2 text-[10px] text-[var(--muted)]">Modelo #{forecast72.model_run_id} · generado automáticamente {formatDate(forecast72.generated_at)} · horizonte experimental; incertidumbre no calibrada.</p></div> : <p className="mt-4 rounded-lg border border-dashed border-[var(--line)] px-3 py-3 text-xs leading-5 text-[var(--muted)]">El worker evalúa y publica pronósticos automáticamente cuando hay datos recientes y un modelo validado.</p>}
         </>}
       </CardContent></Card>
       <Card><CardHeader><div><p className="eyebrow">HISTORIAL DE ENTRENAMIENTO</p><h3 className="mt-1.5 text-base font-medium">Versiones registradas</h3></div></CardHeader><CardContent className="pt-4">
@@ -92,7 +92,7 @@ function ForecastHorizon({ hours, record }: { hours: 24 | 48 | 72; record?: Fore
 }
 
 function RunRow({ run }: { run: ModelRun }) {
-  return <div className="flex items-start justify-between gap-3 py-3"><div><p className="text-xs font-medium">{run.model_name} · #{run.id}</p><p className="mt-1 text-[10px] text-[var(--muted)]">{formatDate(run.trained_at)} · {run.training_points} observaciones</p></div><span className="shrink-0 text-right font-mono text-[10px]">MAE {formatValue(run.metrics.mae, 2)}<span className="mt-1 block text-[var(--muted)]">RMSE {formatValue(run.metrics.rmse, 2)}</span></span></div>;
+  return <div className="flex items-start justify-between gap-3 py-3"><div><p className="text-xs font-medium">{run.model_name} · #{run.id}</p><p className="mt-1 text-[10px] text-[var(--muted)]">{formatDate(run.trained_at)} · {run.training_points} observaciones</p></div><span className="shrink-0 text-right font-mono text-[10px]">MAE {formatMetric(run.metrics.mae, 2)}<span className="mt-1 block text-[var(--muted)]">RMSE {formatMetric(run.metrics.rmse, 2)}</span></span></div>;
 }
 
 function stationType(type: string) {

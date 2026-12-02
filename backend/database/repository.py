@@ -9,6 +9,7 @@ from typing import List, Dict, Any, Optional
 from sqlalchemy import func, and_, desc
 from sqlalchemy.orm import Session
 from backend.database.models import Station, Variable, Observation, EnvironmentalEvent, IngestionRun, ModelRun
+from backend.services.provenance import station_provenance
 
 
 class EnvironmentalRepository:
@@ -157,6 +158,14 @@ class EnvironmentalRepository:
             "observed_at": obs.observed_at.isoformat() if obs.observed_at else None,
             "quality_status": obs.quality_status,
             "quality_code": obs.quality_code,
+            "measurement_type": "station_observation",
+            "provenance": station_provenance(
+                source=obs.source,
+                observed_at=obs.observed_at.isoformat() if obs.observed_at else None,
+                ingested_at=obs.ingested_at.isoformat() if obs.ingested_at else None,
+                quality_status=obs.quality_status,
+                quality_code=obs.quality_code,
+            ),
         } for st, obs in rows]
 
     def get_time_series(
@@ -194,7 +203,11 @@ class EnvironmentalRepository:
                 {
                     "timestamp": r.observed_at.isoformat(),
                     "value": round(r.value, 2),
-                    "quality_status": r.quality_status
+                    "quality_status": r.quality_status,
+                    "quality_code": r.quality_code,
+                    "source": r.source,
+                    "ingested_at": r.ingested_at.isoformat() if r.ingested_at else None,
+                    "measurement_type": "station_observation",
                 }
                 for r in rows
             ]
@@ -209,16 +222,21 @@ class EnvironmentalRepository:
 
             if key not in buckets:
                 buckets[key] = []
-            buckets[key].append(r.value)
+            buckets[key].append(r)
 
         aggregated = []
-        for ts, vals in sorted(buckets.items()):
+        for ts, bucket_rows in sorted(buckets.items()):
+            vals = [r.value for r in bucket_rows]
             aggregated.append({
                 "timestamp": ts,
                 "value": round(sum(vals) / len(vals), 2),
                 "min": round(min(vals), 2),
                 "max": round(max(vals), 2),
-                "count": len(vals)
+                "count": len(vals),
+                "aggregation": aggregation,
+                "sources": sorted({r.source for r in bucket_rows}),
+                "measurement_type": "station_observation",
+                "spatial_scale": "point",
             })
         return aggregated
 
@@ -330,6 +348,7 @@ class EnvironmentalRepository:
             model_name=run_data["model_name"],
             station_id=run_data["station_id"],
             variable_id=run_data["variable_id"],
+            horizon_hours=run_data.get("horizon_hours"),
             trained_at=run_data["trained_at"],
             training_points=run_data["training_points"],
             validation_points=run_data["validation_points"],
@@ -342,8 +361,17 @@ class EnvironmentalRepository:
         self.db.commit()
         return run
 
-    def get_model_runs(self, station_id: str, variable_id: str, limit: int = 20) -> List[ModelRun]:
-        return self.db.query(ModelRun).filter(
+    def get_model_runs(
+        self,
+        station_id: str,
+        variable_id: str,
+        limit: int = 20,
+        horizon_hours: int | None = None,
+    ) -> List[ModelRun]:
+        query = self.db.query(ModelRun).filter(
             ModelRun.station_id == station_id,
             ModelRun.variable_id == variable_id,
-        ).order_by(desc(ModelRun.trained_at)).limit(limit).all()
+        )
+        if horizon_hours is not None:
+            query = query.filter(ModelRun.horizon_hours == horizon_hours)
+        return query.order_by(desc(ModelRun.trained_at)).limit(limit).all()

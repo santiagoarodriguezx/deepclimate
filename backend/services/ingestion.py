@@ -5,7 +5,12 @@ import time
 
 from sqlalchemy.orm import Session
 
-from backend.agent.decision import JevDecisionEngine, persist_decision
+from backend.agent.decision import (
+    JevDecisionEngine,
+    decision_run_metadata,
+    ingestion_failure_count,
+    persist_decision,
+)
 from backend.database.connection import get_db
 from backend.events.alert_engine import AlertEngine
 from backend.ingestion.siata.air import AirQualityAdapter
@@ -29,9 +34,27 @@ def run_scheduled_discovery_job() -> dict:
     with get_db() as db:
         started = datetime.datetime.utcnow()
         timer = time.monotonic()
-        decision = JevDecisionEngine().decide_ingestion("siata_discovery", enabled=True, due=True)
-        persist_decision(db, decision)
+        decision = JevDecisionEngine().decide_ingestion(
+            "siata_discovery", due=True,
+            failure_count=ingestion_failure_count(db, "siata_discovery"),
+        )
+        decision_record = persist_decision(db, decision)
+        policy_metadata = decision_run_metadata(decision, decision_record)
         db.commit()
+        if not decision.allowed:
+            run = SourceRun(
+                source_id="siata_discovery",
+                started_at=started,
+                finished_at=datetime.datetime.utcnow(),
+                status="skipped",
+                records_count=0,
+                latency_ms=int((time.monotonic() - timer) * 1000),
+                error_message=decision.reason,
+                metadata_json=json.dumps({"policy": policy_metadata}, ensure_ascii=False),
+            )
+            db.add(run)
+            db.commit()
+            return run.to_dict()
         discovery = SiataDiscovery(timeout=4.0)
         try:
             catalog = discovery.scan_sources()
@@ -46,12 +69,13 @@ def run_scheduled_discovery_job() -> dict:
                 "active_count": active,
                 "sources": [{"id": source.get("id"), "status": source.get("status")} for source in sources],
             }
+            metadata["policy"] = policy_metadata
         except Exception as exc:
             db.rollback()
             status = "failed"
             active = 0
             error = f"{type(exc).__name__}: {str(exc)[:500]}"
-            metadata = {"source_count": 0, "active_count": 0, "sources": []}
+            metadata = {"source_count": 0, "active_count": 0, "sources": [], "policy": policy_metadata}
         finally:
             discovery.close()
         run = SourceRun(
@@ -76,9 +100,26 @@ def run_ingestion_sync(db: Session) -> dict:
     timer = time.monotonic()
     results, errors = {}, {}
     try:
-        decision = JevDecisionEngine().decide_ingestion("siata", enabled=True, due=True)
-        persist_decision(db, decision)
+        decision = JevDecisionEngine().decide_ingestion(
+            "siata", due=True, failure_count=ingestion_failure_count(db, "siata"),
+        )
+        decision_record = persist_decision(db, decision)
+        policy_metadata = decision_run_metadata(decision, decision_record)
         db.commit()
+        if not decision.allowed:
+            run = SourceRun(
+                source_id="siata",
+                started_at=started,
+                finished_at=datetime.datetime.utcnow(),
+                status="skipped",
+                records_count=0,
+                latency_ms=int((time.monotonic() - timer) * 1000),
+                error_message=decision.reason,
+                metadata_json=json.dumps({"policy": policy_metadata}, ensure_ascii=False),
+            )
+            db.add(run)
+            db.commit()
+            return {"status": "skipped", "reason": decision.reason}
         run = SourceRun(
             source_id="siata",
             started_at=started,
@@ -87,7 +128,7 @@ def run_ingestion_sync(db: Session) -> dict:
             records_count=0,
             latency_ms=None,
             error_message=None,
-            metadata_json="{}",
+            metadata_json=json.dumps({"policy": policy_metadata}, ensure_ascii=False),
         )
         db.add(run)
         db.commit()
@@ -103,7 +144,7 @@ def run_ingestion_sync(db: Session) -> dict:
                 errors.update({f"{name}.{key}": value for key, value in result.get("errors", {}).items()})
             except Exception as exc:
                 db.rollback()
-                errors[name] = str(exc)
+                errors[name] = f"{type(exc).__name__}: {str(exc)[:500]}"
             finally:
                 adapter.close()
 
@@ -129,6 +170,7 @@ def run_ingestion_sync(db: Session) -> dict:
         )
         run.finished_at = datetime.datetime.utcnow()
         run.status = results["status"]
+        run.metadata_json = json.dumps({"policy": policy_metadata}, ensure_ascii=False)
         run.records_count = records_count
         run.latency_ms = int((time.monotonic() - timer) * 1000)
         run.error_message = "; ".join(f"{key}: {value}" for key, value in errors.items())[:1000] or None

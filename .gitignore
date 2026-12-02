@@ -13,10 +13,12 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+*.egg-info/
 *.log
 *.tsbuildinfo
 data/*.db
 data/*.db-*
+data/backups/
 data/raw/**/*.zip
 data/processed/
 data/models/

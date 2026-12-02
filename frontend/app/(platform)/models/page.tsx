@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { ModelsCenter } from "@/components/models/models-center";
 
-export const metadata: Metadata = { title: "Laboratorio ML" };
+export const metadata: Metadata = { title: "Modelos ML" };
 
 export default function ModelsPage() {
-  redirect("/");
+  return <ModelsCenter />;
 }

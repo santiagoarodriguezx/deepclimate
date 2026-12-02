@@ -24,6 +24,26 @@ class JevAgent:
     MAX_STEPS = 8
     MAX_TOOL_CALLS = 15
     MAX_EXECUTION_TIME_SECONDS = 30.0
+    ALLOWED_TOOLS = frozenset({
+        "compare_periods",
+        "detect_anomalies",
+        "detect_spatial_anomalies",
+        "find_correlations",
+        "forecast_variable",
+        "get_active_events",
+        "get_data_freshness",
+        "get_latest_by_variable",
+        "get_latest_observation",
+        "get_model_registry",
+        "get_regional_forecast",
+        "get_regional_history",
+        "get_sources",
+        "get_station_clusters",
+        "get_stations",
+        "get_time_series",
+        "get_training_eligibility",
+        "get_worker_status",
+    })
 
     SYSTEM_PROMPT = """Eres Jev, el cerebro de inteligencia ambiental de DeepClimate para el Valle de Aburrá.
 Tu función es interpretar datos observacionales oficiales, ejecutar herramientas de machine learning y estadística, y comunicar hallazgos de forma rigurosa, clara y honesta.
@@ -46,7 +66,7 @@ REGLAS ESTRICTAS:
         Executes multi-step reasoning loop:
         Query -> Plan -> Tool Execution -> Result Processing -> Evidence Synthesis
         """
-        start_time = time.time()
+        start_time = time.monotonic()
         tool_execution_log = []
         collected_evidence = {
             "stations_consulted": set(),
@@ -69,30 +89,51 @@ REGLAS ESTRICTAS:
             # Guard limits
             if step_count >= self.MAX_STEPS or tool_call_count >= self.MAX_TOOL_CALLS:
                 break
-            if (time.time() - start_time) > self.MAX_EXECUTION_TIME_SECONDS:
+            if (time.monotonic() - start_time) > self.MAX_EXECUTION_TIME_SECONDS:
                 break
 
             tool_name = step["tool"]
-            tool_args = step.get("args", {})
+            tool_args = dict(step.get("args", {}))
             step_count += 1
             tool_call_count += 1
+            tool_started = time.monotonic()
 
             # Dispatch tool call
-            result = self._dispatch_tool(tool_name, tool_args)
+            if tool_args.get("station_id") == "__municipality_station__":
+                stations = tool_results.get("get_stations")
+                station_ids = sorted(
+                    station["id"] for station in stations
+                    if isinstance(station, dict) and station.get("id")
+                ) if isinstance(stations, list) else []
+                if station_ids:
+                    tool_args["station_id"] = station_ids[0]
+                    result = self._dispatch_tool(tool_name, tool_args)
+                else:
+                    result = {"error": "No hay una estación activa de calidad del aire para el municipio solicitado."}
+            else:
+                result = self._dispatch_tool(tool_name, tool_args)
+            latency_ms = int((time.monotonic() - tool_started) * 1000)
             tool_results[tool_name] = result
 
-            tool_execution_log.append({
+            execution = {
                 "step": step_count,
                 "tool": tool_name,
                 "args": tool_args,
-                "status": "success" if "error" not in result else "error"
-            })
+                "status": "error" if isinstance(result, dict) and "error" in result else "success",
+                "latency_ms": latency_ms,
+            }
+            if isinstance(result, dict) and result.get("error_code"):
+                execution["error_code"] = result["error_code"]
+            tool_execution_log.append(execution)
+            logger.info(
+                "Jev tool completed tool=%s status=%s latency_ms=%s",
+                tool_name, execution["status"], latency_ms,
+            )
 
             # Harvest evidence
             self._harvest_evidence(tool_name, result, collected_evidence)
 
         # Synthesize final natural language answer based strictly on evidence
-        execution_latency_ms = int((time.time() - start_time) * 1000)
         answer = self._synthesize_answer(user_query, tool_results, collected_evidence)
         ai_provider, ai_model = "local_evidence_summary", None
         if self.assistant:
@@ -112,10 +153,10 @@ REGLAS ESTRICTAS:
             "stations": sorted(list(collected_evidence["stations_consulted"])),
             "variables": sorted(list(collected_evidence["variables"])),
             "ml_models_applied": sorted(list(collected_evidence["ml_models"])),
-            "data_freshness": collected_evidence["freshness_notes"][0] if collected_evidence["freshness_notes"] else "Verificada",
+            "data_freshness": collected_evidence["freshness_notes"][0] if collected_evidence["freshness_notes"] else "No verificada",
             "active_anomalies_count": len(collected_evidence["anomalies_found"]),
             "tool_calls_executed": len(tool_execution_log),
-            "execution_time_ms": execution_latency_ms
+            "execution_time_ms": int((time.monotonic() - start_time) * 1000)
         }
 
         return {
@@ -167,13 +208,17 @@ REGLAS ESTRICTAS:
 
     def _dispatch_tool(self, name: str, args: dict) -> Any:
         try:
-            if hasattr(self.toolkit, name):
+            if name in self.ALLOWED_TOOLS and hasattr(self.toolkit, name):
                 fn = getattr(self.toolkit, name)
                 return fn(**args)
             else:
-                return {"error": f"Tool '{name}' does not exist."}
+                return {"error": f"Tool '{name}' is not available."}
         except Exception as e:
-            return {"error": str(e)}
+            logger.exception("Jev tool failed tool=%s", name)
+            return {
+                "error": "No se pudo ejecutar la consulta analítica con la evidencia disponible.",
+                "error_code": type(e).__name__,
+            }
 
     def _harvest_evidence(self, tool_name: str, result: Any, evidence: dict):
         if not isinstance(result, dict) and not isinstance(result, list):
@@ -204,8 +249,18 @@ REGLAS ESTRICTAS:
             evidence["anomalies_found"].extend(anoms)
         elif tool_name == "forecast_variable" and isinstance(result, dict):
             evidence["ml_models"].add(f"Forecasting: {result.get('model', 'Autoregressive Ridge')}")
+        elif tool_name == "get_training_eligibility" and isinstance(result, dict):
+            evidence["ml_models"].add(f"Training eligibility: {result.get('status', 'unavailable')}")
         elif tool_name == "find_correlations" and isinstance(result, dict):
             evidence["ml_models"].add("Pearson & Spearman Lagged Correlation")
+        elif tool_name == "get_model_registry" and isinstance(result, dict):
+            evidence["ml_models"].add(f"Model registry: {result.get('count', 0)} recorded runs")
+        elif tool_name == "get_station_clusters" and isinstance(result, dict):
+            evidence["ml_models"].add("Exploratory temporal PM2.5 station profiles")
+        elif tool_name == "get_worker_status" and isinstance(result, dict):
+            evidence["freshness_notes"].append(f"Scheduler status captured {result.get('generated_at', 'without timestamp')}")
+        elif tool_name == "get_sources" and isinstance(result, dict):
+            evidence["freshness_notes"].append(f"Source catalog captured {result.get('checked_at', 'without timestamp')}")
         elif tool_name == "get_active_events" and isinstance(result, list):
             evidence["events_found"].extend(result)
         elif tool_name in {"get_regional_forecast", "get_regional_history"} and isinstance(result, dict):
@@ -274,6 +329,8 @@ REGLAS ESTRICTAS:
         # Case 1: Query about specific municipality / station status (e.g. Itagüí, Medellín)
         if "get_latest_observation" in results:
             obs = results["get_latest_observation"]
+            if obs.get("error"):
+                return f"No se pudo consultar la observación: {obs['error']}"
             st_name = obs.get("station", "la estación")
             val = obs.get("value")
             unit = obs.get("unit", "µg/m³")
@@ -381,6 +438,8 @@ REGLAS ESTRICTAS:
         # Case 3: Correlation analysis
         if "find_correlations" in results:
             corr = results["find_correlations"]
+            if corr.get("error"):
+                return f"No se pudo calcular la correlación: {corr['error']}"
             if corr.get("status") == "insufficient_data":
                 return "**Análisis de relación ambiental:**\n\n" + corr.get("relationship", "Datos insuficientes para establecer correlación.") + f"\n\nObservaciones coincidentes: {corr.get('aligned_points', 0)}; se requieren al menos 10."
             lines = [
@@ -388,7 +447,8 @@ REGLAS ESTRICTAS:
                 corr.get("relationship", ""),
                 f"- Coeficiente de Pearson: **{corr.get('pearson')}**",
                 f"- Coeficiente de Spearman: **{corr.get('spearman')}**",
-                f"- Significancia estadística (p-value): **{corr.get('p_value')}** ({'Significativo' if corr.get('statistically_significant') else 'No concluyente'})",
+                f"- Valor p nominal: **{corr.get('p_value_nominal', corr.get('p_value'))}**; no corrige autocorrelación ni estacionalidad.",
+                f"- {corr.get('significance_note', 'El resultado es descriptivo y no demuestra causalidad.')}",
                 f"*{corr.get('causality_disclaimer')}*"
             ]
             return "\n\n".join(lines)
@@ -396,6 +456,8 @@ REGLAS ESTRICTAS:
         # Case 4: Forecasting
         if "forecast_variable" in results:
             fc = results["forecast_variable"]
+            if fc.get("error"):
+                return f"No se pudo consultar el pronóstico: {fc['error']}"
             if fc.get("status") != "available" or not fc.get("forecast"):
                 return f"No hay pronóstico disponible: {fc.get('status', 'el modelo no está entrenado')}. Entrena un modelo cuando exista suficiente historial horario validado."
             metric = fc.get("metrics", {})
@@ -404,14 +466,104 @@ REGLAS ESTRICTAS:
             last_p = points[-1] if points else {}
 
             lines = [
-                f"**Pronóstico de {fc.get('variable_id', 'Variable')} a {fc.get('horizon_hours', 24)} horas:**",
+                f"**Pronóstico de {fc.get('variable_id', 'Variable')} a {fc.get('horizon_hours', 24)} horas{', experimental' if fc.get('experimental') else ''}:**",
                 f"El modelo ({fc.get('model')}) proyecta un valor inicial de **{first_p.get('prediction', 'N/A')} µg/m³** "
-                f"(intervalo de incertidumbre al 95%: [{first_p.get('lower')}, {first_p.get('upper')}]) "
-                f"y un valor hacia el final del horizonte de **{last_p.get('prediction', 'N/A')} µg/m³** "
-                f"(rango [{last_p.get('lower')}, {last_p.get('upper')}]).",
-                f"Métricas de validación empírica: **MAE = {metric.get('mae')}**, **RMSE = {metric.get('rmse')}**, **R² = {metric.get('r2')}**."
+                f"y un valor hacia el final del horizonte de **{last_p.get('prediction', 'N/A')} µg/m³**. "
+                "No hay un intervalo de incertidumbre calibrado disponible para este pronóstico.",
+                f"Validación walk-forward: **MAE = {metric.get('mae')}**, **RMSE = {metric.get('rmse')}**, "
+                f"**sesgo = {metric.get('bias')}**, **persistencia = {metric.get('persistence_mae')}**, "
+                f"**seasonal naive = {metric.get('seasonal_naive_mae')}**."
             ]
             return "\n\n".join(lines)
+
+        if "get_training_eligibility" in results:
+            diagnostic = results["get_training_eligibility"]
+            horizon = diagnostic.get("horizon_hours", 24)
+            experimental = " (experimental)" if horizon >= 48 else ""
+            available = diagnostic.get("available_observations", 0)
+            required = diagnostic.get("required_observations", 0)
+            latest = diagnostic.get("last_valid_observation") or "sin registro válido"
+            return (
+                f"**Elegibilidad PM2.5 a {horizon} horas{experimental}: {diagnostic.get('status', 'indisponible')}.** "
+                f"Hay {available} horas consecutivas disponibles y se requieren {required}; "
+                f"la última observación válida es {latest}. {diagnostic.get('reason', '')} "
+                "La cobertura suficiente todavía requiere walk-forward, comparación con persistencia y seasonal naive, "
+                "y evaluación frente al campeón del mismo horizonte."
+            ).strip()
+
+        if "get_data_freshness" in results and any(
+            word in q_lower for word in ("desactualiz", "frescura", "rezago", "sin datos actualizados", "fuera de línea", "offline", "sin conexión")
+        ):
+            report = results["get_data_freshness"]
+            stations = report.get("stations", [])
+            delayed = sorted(
+                (item for item in stations if item.get("status") in {"STALE", "OFFLINE", "UNKNOWN"}),
+                key=lambda item: item.get("lag_seconds") or -1,
+                reverse=True,
+            )
+            if not stations:
+                return "No hay un reporte de frescura disponible para esa variable."
+            if not delayed:
+                return f"Las {report.get('total_stations', len(stations))} estaciones consultadas tienen una observación válida dentro del umbral de frescura."
+            details = "; ".join(
+                f"{item.get('station_name', item.get('station_id'))}: {item.get('status')} ({item.get('human_lag') or 'sin observación válida'})"
+                for item in delayed[:8]
+            )
+            return (
+                f"Para {report.get('variable_id', 'la variable consultada')}, "
+                f"{len(delayed)} de {report.get('total_stations', len(stations))} estaciones están stale, offline o sin observación válida. "
+                f"Casos con mayor rezago: {details}. Corte: {report.get('checked_at', 'sin timestamp')} UTC."
+            )
+
+        if "get_worker_status" in results:
+            status = results["get_worker_status"]
+            workers = status.get("workers", [])
+            if not workers:
+                return "No hay workers configurados con las variables de entorno actuales."
+            summary = "; ".join(
+                f"{item.get('source_id')}: proceso {item.get('process_status') or 'externo/no visible'}, "
+                f"última corrida {item.get('last_run_status') or 'sin registro'}, "
+                f"lease {'activa' if item.get('active_lease') else 'libre'}"
+                for item in workers[:12]
+            )
+            mode = "embebidos en el API" if status.get("embedded_workers") else "no visibles en este proceso"
+            return f"Estado del scheduler ({mode}): {summary}. Estado capturado {status.get('generated_at', 'sin timestamp')} UTC."
+
+        if "get_sources" in results:
+            sources = results["get_sources"].get("sources", [])
+            if not sources:
+                return "El catálogo no devolvió fuentes para consultar."
+            summary = "; ".join(
+                f"{item.get('name', item.get('id'))}: {item.get('status', 'sin estado')}"
+                for item in sources[:12]
+            )
+            return f"Estado del catálogo de fuentes: {summary}. Capturado {results['get_sources'].get('checked_at', 'sin timestamp')} UTC."
+
+        if "get_model_registry" in results:
+            registry = results["get_model_registry"]
+            models = registry.get("models", [])
+            if not models:
+                return "No hay modelos registrados con las métricas de validación disponibles."
+            summary = "; ".join(
+                f"{model.get('station_name') or model.get('station_id')} {model.get('variable_id')} "
+                f"a {model.get('horizon_hours') or 'sin validar'} h, MAE {model.get('metrics', {}).get('mae', 'no disponible')}"
+                for model in models[:10]
+            )
+            return f"Hay {registry.get('count', len(models))} modelos en el registro reciente: {summary}."
+
+        if "get_station_clusters" in results:
+            result = results["get_station_clusters"]
+            if result.get("status") != "available":
+                return f"El agrupamiento exploratorio no está disponible: {result.get('reason', 'faltan datos válidos')}"
+            summary = "; ".join(
+                f"{group.get('label')}: {group.get('station_count')} estaciones, "
+                f"PM2.5 medio {group.get('avg_pm25')} µg/m³"
+                for group in result.get("clusters", [])
+            )
+            return (
+                f"Perfiles exploratorios de PM2.5 en una ventana de {result.get('data_diagnostics', {}).get('window_days', 7)} días: "
+                f"{summary}. La agrupación describe similitud estadística; no demuestra causas, fuentes ni riesgo sanitario."
+            )
 
         # Generic summary
         return "He consultado los datos actualizados del SIATA y procesado los modelos analíticos solicitados. Consulte el bloque de evidencia para ver los detalles verificables."

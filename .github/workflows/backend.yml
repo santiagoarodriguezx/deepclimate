@@ -1,0 +1,42 @@
+name: Backend quality
+
+on:
+  push:
+    paths:
+      - "backend/**"
+      - "migrations/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "requirements.txt"
+      - ".github/workflows/backend.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "migrations/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "requirements.txt"
+      - ".github/workflows/backend.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --locked --no-dev
+      - run: uv run python -m compileall -q backend migrations
+      - name: Audit production dependencies
+        run: |
+          uv export --locked --no-dev --no-emit-project --format requirements-txt > audit-requirements.txt
+          uvx pip-audit --strict --requirement audit-requirements.txt
+      - name: Check migration revision graph
+        run: uv run alembic history

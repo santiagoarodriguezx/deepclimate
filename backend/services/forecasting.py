@@ -1,4 +1,4 @@
-"""Persist rolling station forecasts from the latest approved model versions."""
+"""Persist rolling station forecasts from horizon-matched approved models."""
 
 import collections
 import datetime
@@ -11,6 +11,7 @@ from backend.agent.tools.env_tools import EnvironmentalToolKit
 from backend.database.connection import get_db
 from backend.database.models import ForecastRun, Station
 from backend.ingestion.external_sources import _execute_logged
+from backend.services.short_term_forecasts import generate_short_horizon_forecasts
 
 logger = logging.getLogger(__name__)
 HORIZONS_HOURS = (24, 48, 72)
@@ -28,21 +29,27 @@ def _generate_forecasts(db: Session) -> tuple[int, dict]:
     generated_at = datetime.datetime.utcnow()
 
     for station in stations:
-        try:
-            result = toolkit.forecast_variable(station.id, "PM25", horizon_hours=72)
-        except Exception as exc:
-            logger.warning("Forecast generation failed station=%s error=%s", station.id, type(exc).__name__)
-            db.rollback()
-            result = {"status": "processing_error", "reason": f"Error de inferencia: {type(exc).__name__}", "forecast": []}
-
-        points = result.get("forecast") or []
         for horizon in HORIZONS_HOURS:
-            horizon_points = points[:horizon] if result.get("status") == "available" else []
+            try:
+                result = toolkit.forecast_variable(station.id, "PM25", horizon_hours=horizon)
+            except Exception as exc:
+                logger.warning(
+                    "Forecast generation failed station=%s horizon=%s error=%s",
+                    station.id, horizon, type(exc).__name__,
+                )
+                db.rollback()
+                result = {
+                    "status": "processing_error",
+                    "reason": f"Error de inferencia: {type(exc).__name__}",
+                    "forecast": [],
+                }
+
+            horizon_points = result.get("forecast") or []
             status = result.get("status", "processing_error")
             reason = result.get("reason")
             if status == "available" and len(horizon_points) != horizon:
-                status = "insufficient_data"
-                reason = f"El modelo devolvió {len(horizon_points)} de {horizon} horas requeridas."
+                status = "evaluation_failed"
+                reason = f"El modelo devolvió {len(horizon_points)} de {horizon} horas validadas."
                 horizon_points = []
 
             row = db.query(ForecastRun).filter(
@@ -75,16 +82,27 @@ def _generate_forecasts(db: Session) -> tuple[int, dict]:
         "available_horizons": available_horizons,
         "prediction_points": generated_points,
         "statuses": dict(status_counts),
-        "policy": "Latest approved PM2.5 model; one inference to 72 h is sliced into the 24, 48 and 72 h snapshots.",
+        "policy": (
+            "Each forecast uses the latest approved PM2.5 model evaluated for that exact horizon. "
+            "48 h and 72 h outputs remain experimental; calibrated uncertainty intervals are unavailable."
+        ),
     }
 
 
 def run_forecast_job() -> dict:
     """Scheduler entry point; one persisted row per active air station and horizon."""
     with get_db() as db:
+        def run_all() -> tuple[int, dict]:
+            short_term = generate_short_horizon_forecasts(db)
+            model_horizons, model_details = _generate_forecasts(db)
+            return model_horizons + short_term["station_horizons_available"], {
+                **model_details,
+                "short_term": short_term,
+            }
+
         return _execute_logged(
             db,
             "model_forecasts",
-            lambda: _generate_forecasts(db),
+            run_all,
             decide=False,
         )

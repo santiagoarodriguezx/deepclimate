@@ -16,15 +16,22 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
-from backend.agent.decision import JevDecisionEngine, persist_decision
+from backend.agent.decision import (
+    JevDecisionEngine,
+    decision_run_metadata,
+    ingestion_failure_count,
+    persist_decision,
+)
 from backend.database.connection import get_db
 from backend.database.models import RegionalDatum, SourceRun, Station
+from backend.ingestion.provider_http import paced_get
 
 logger = logging.getLogger(__name__)
 UTC = dt.timezone.utc
 BOGOTA = ZoneInfo("America/Bogota")
 
 POWER_URL = "https://power.larc.nasa.gov/api/temporal/daily/point"
+POWER_TIME_STANDARD = "UTC"
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 IDEAM_S3_URL = "https://s3-radaresideam.s3.us-east-1.amazonaws.com/"
 
@@ -55,22 +62,14 @@ def _now_utc() -> dt.datetime:
 
 
 def _get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
-    last_error: Exception | None = None
-    for attempt in range(3):
-        try:
-            response = httpx.get(url, params=params, timeout=25.0, follow_redirects=True)
-            if response.status_code == 429 or response.status_code >= 500:
-                response.raise_for_status()
-            response.raise_for_status()
-            body = response.json()
-            if not isinstance(body, dict):
-                raise ValueError("La fuente devolvió una respuesta JSON inesperada.")
-            return body
-        except (httpx.HTTPError, ValueError) as exc:
-            last_error = exc
-            if attempt < 2:
-                time.sleep(0.6 * (2 ** attempt))
-    raise RuntimeError(f"Fallo consultando el proveedor ({type(last_error).__name__}).") from last_error
+    try:
+        response = paced_get(url, params=params, timeout=25.0)
+        body = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise RuntimeError(f"Fallo consultando el proveedor ({type(exc).__name__}).") from exc
+    if not isinstance(body, dict):
+        raise ValueError("La fuente devolvió una respuesta JSON inesperada.")
+    return body
 
 
 def regional_anchor(db: Session) -> tuple[float, float, int]:
@@ -161,6 +160,7 @@ def parse_power_response(
                 "quality_status": "gridded_reanalysis",
                 "metadata_json": json.dumps({
                     "parameter": code,
+                    "time_standard": POWER_TIME_STANDARD,
                     "provider_units": metadata.get(code, {}).get("units"),
                     "provider_long_name": metadata.get(code, {}).get("longname"),
                     "coordinate_method": "median of active geolocated SIATA air-quality stations",
@@ -248,10 +248,16 @@ def _execute_logged(
     started = _now_utc()
     timer = time.monotonic()
     status, count, error, metadata = "failed", 0, None, {}
+    policy_metadata = None
     try:
         if decide:
-            decision = JevDecisionEngine().decide_ingestion(source_id, enabled=True, due=True)
-            persist_decision(db, decision)
+            decision = JevDecisionEngine().decide_ingestion(
+                source_id,
+                due=True,
+                failure_count=ingestion_failure_count(db, source_id),
+            )
+            decision_record = persist_decision(db, decision)
+            policy_metadata = decision_run_metadata(decision, decision_record)
             db.commit()
             if not decision.allowed:
                 status = "skipped"
@@ -261,7 +267,8 @@ def _execute_logged(
                     source_id=source_id, started_at=started, finished_at=finished,
                     status=status, records_count=0,
                     latency_ms=int((time.monotonic() - timer) * 1000),
-                    error_message=error, metadata_json="{}",
+                    error_message=error,
+                    metadata_json=json.dumps({"policy": policy_metadata}, ensure_ascii=False),
                 )
                 db.add(run)
                 db.commit()
@@ -273,6 +280,8 @@ def _execute_logged(
         error = f"{type(exc).__name__}: {str(exc)[:500]}"
         logger.warning("Source ingestion failed source=%s error=%s", source_id, type(exc).__name__)
     finished = _now_utc()
+    if policy_metadata is not None:
+        metadata["policy"] = policy_metadata
     run = SourceRun(
         source_id=source_id,
         started_at=started,
@@ -300,6 +309,7 @@ def _ingest_power(db: Session) -> tuple[int, dict[str, Any]]:
         "latitude": f"{latitude:.5f}",
         "start": start_day.strftime("%Y%m%d"),
         "end": end_day.strftime("%Y%m%d"),
+        "time-standard": POWER_TIME_STANDARD,
         "format": "JSON",
     }
     payload = _get_json(POWER_URL, params)
@@ -314,6 +324,7 @@ def _ingest_power(db: Session) -> tuple[int, dict[str, Any]]:
         "parameters": list(POWER_PARAMETERS),
         "requested_start": start_day.isoformat(),
         "requested_end": end_day.isoformat(),
+        "time_standard": POWER_TIME_STANDARD,
         "anchor": {"latitude": latitude, "longitude": longitude, "station_count": station_count},
         "provider_geometry": payload.get("geometry"),
         "source_note": "POWER meteorological fields are gridded model/reanalysis data; not local station data.",
@@ -367,11 +378,10 @@ def _ideam_radar_catalog() -> tuple[int, dict[str, Any]]:
         for day in days:
             prefix = f"l2_data/{day:%Y/%m/%d}/{radar}/"
             try:
-                response = httpx.get(
+                response = paced_get(
                     IDEAM_S3_URL,
                     params={"list-type": "2", "prefix": prefix},
                     timeout=20.0,
-                    follow_redirects=True,
                 )
                 response.raise_for_status()
                 files.extend(_parse_s3_page(response.text))

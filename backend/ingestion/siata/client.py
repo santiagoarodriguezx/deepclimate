@@ -4,6 +4,8 @@ import time
 
 import httpx
 
+from backend.ingestion.provider_http import pace_provider_request, provider_retry_delay
+
 
 class SiataClient(httpx.Client):
     def __init__(
@@ -24,12 +26,11 @@ class SiataClient(httpx.Client):
 
     def request(self, method: str, url: str, **kwargs):
         for attempt in range(self.retry_attempts):
+            pace_provider_request(url)
             response = super().request(method, url, **kwargs)
             if response.status_code not in (429, 500, 502, 503, 504) or attempt == self.retry_attempts - 1:
                 response.raise_for_status()
                 return response
-            try:
-                delay = min(max(float(response.headers.get("Retry-After", 0)), 0.0), 4.0)
-            except ValueError:
-                delay = 0
-            time.sleep(delay or 0.25 * (2 ** attempt))
+            delay = provider_retry_delay(attempt, response.headers.get("Retry-After"))
+            response.close()
+            time.sleep(delay)

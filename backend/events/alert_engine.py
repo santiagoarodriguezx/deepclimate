@@ -7,16 +7,20 @@ Rules and ML models generate the event -> Jev interprets and explains the eviden
 
 import datetime
 import json
+import math
 from typing import List, Dict, Any
 from sqlalchemy.orm import Session
 from backend.database.repository import EnvironmentalRepository
-from backend.database.models import EnvironmentalEvent
+from backend.database.models import EnvironmentalEvent, Observation, Station
 from backend.monitoring.freshness import INVALID_OBSERVATION_QUALITY, is_recent_observation
 from backend.ml.anomalies.spatial import SpatialAnomalyDetector
 from backend.ml.anomalies.temporal import TemporalAnomalyDetector
 
 
 class AlertEngine:
+    TEMPORAL_HISTORY_DAYS = 30
+    MIN_TEMPORAL_HOURLY_POINTS = 72
+
     def __init__(self, db: Session):
         self.db = db
         self.repo = EnvironmentalRepository(db)
@@ -90,12 +94,18 @@ class AlertEngine:
                         }
                         detected_events.append(evt_data)
 
+        # A current station-level outlier is recorded as an unexplained signal,
+        # not automatically labeled as a sensor failure or an environmental event.
+        detected_events.extend(self._recent_temporal_anomalies(now))
+
         # 2. Evaluate Rain Episodes
         latest_rain = self.repo.get_latest_by_variable("rain")
         active_rain_stations = [
             s for s in latest_rain
             if s["value"] > 5.0
             and s["quality_status"] not in INVALID_OBSERVATION_QUALITY
+            and s.get("source") == "siata_station_telemetry_p1h"
+            and s.get("unit") == "mm (acumulado 1 h)"
             and is_recent_observation(s.get("observed_at"))
         ]
         if len(active_rain_stations) >= 3:
@@ -111,6 +121,8 @@ class AlertEngine:
                 "detected_at": now,
                 "station_ids": [s["station_id"] for s in active_rain_stations],
                 "evidence": {
+                    "measurement_type": "station_observation",
+                    "temporal_resolution": "acumulado publicado de 1 h",
                     "active_rain_stations_count": len(active_rain_stations),
                     "maximum_rain_mm": max_rain,
                     "stations": [
@@ -123,9 +135,93 @@ class AlertEngine:
 
         return self._persist_current_events(detected_events)
 
+    def _recent_temporal_anomalies(self, now: datetime.datetime) -> list[dict[str, Any]]:
+        cutoff = now - datetime.timedelta(days=self.TEMPORAL_HISTORY_DAYS)
+        rows = self.db.query(Observation, Station).join(
+            Station, Station.id == Observation.station_id,
+        ).filter(
+            Station.active.is_(True),
+            Station.station_type == "air_quality",
+            Observation.variable_id == "PM25",
+            Observation.observed_at >= cutoff,
+            Observation.quality_status.notin_(INVALID_OBSERVATION_QUALITY),
+        ).order_by(Observation.station_id, Observation.observed_at).all()
+
+        station_rows: dict[str, dict[str, Any]] = {}
+        for observation, station in rows:
+            if not math.isfinite(observation.value):
+                continue
+            hour = observation.observed_at.replace(minute=0, second=0, microsecond=0)
+            record = station_rows.setdefault(station.id, {
+                "station": station,
+                "buckets": {},
+                "latest_source": observation.source,
+                "latest_quality": observation.quality_status,
+            })
+            record["buckets"].setdefault(hour, []).append(float(observation.value))
+            if "latest_at" not in record or observation.observed_at >= record["latest_at"]:
+                record["latest_at"] = observation.observed_at
+                record["latest_source"] = observation.source
+                record["latest_quality"] = observation.quality_status
+
+        events = []
+        for station_id, record in station_rows.items():
+            hourly = [
+                {"timestamp": timestamp.isoformat(), "value": sum(values) / len(values)}
+                for timestamp, values in sorted(record["buckets"].items())
+            ]
+            continuous = []
+            for point in hourly:
+                timestamp = datetime.datetime.fromisoformat(point["timestamp"])
+                if continuous and timestamp - datetime.datetime.fromisoformat(continuous[-1]["timestamp"]) != datetime.timedelta(hours=1):
+                    continuous = []
+                continuous.append(point)
+            hourly = continuous
+            if len(hourly) < self.MIN_TEMPORAL_HOURLY_POINTS:
+                continue
+
+            latest = hourly[-1]
+            if not is_recent_observation(latest["timestamp"]):
+                continue
+            anomalies = self.temporal_detector.detect_anomalies(hourly, method="combined")
+            latest_timestamp = datetime.datetime.fromisoformat(latest["timestamp"])
+            current = next((
+                item for item in reversed(anomalies)
+                if datetime.datetime.fromisoformat(item["timestamp"]).replace(tzinfo=None) == latest_timestamp
+            ), None)
+            if current is None:
+                continue
+
+            station = record["station"]
+            severity = "high" if current["score"] >= 4 else "medium"
+            events.append({
+                "event_type": "temporal_anomaly",
+                "severity": severity,
+                "title": f"Lectura PM2.5 temporalmente atípica · {station.name}",
+                "description": (
+                    f"La última lectura horaria válida de {station.name} fue {current['value']} µg/m³, "
+                    f"fuera del rango histórico robusto {current['expected_range']}. "
+                    "La señal puede corresponder al sensor o a una condición local y requiere contexto adicional."
+                ),
+                "detected_at": now,
+                "station_ids": [station_id],
+                "evidence": {
+                    "measurement_type": "station_observation",
+                    "spatial_scale": "station",
+                    "variable_id": "PM25",
+                    "source": record["latest_source"],
+                    "quality_status": record["latest_quality"],
+                    "last_observation_at": record["latest_at"].isoformat(),
+                    "anomaly": current,
+                    "historical_hours_evaluated": len(hourly),
+                    "interpretation": "sensor_or_local_environmental_signal_requires_context",
+                },
+            })
+        return events
+
     def _persist_current_events(self, candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Refresh current alerts, deactivate resolved ones, and avoid duplicate active events."""
-        event_types = {"spatial_anomaly", "air_quality_anomaly", "rain_event"}
+        event_types = {"spatial_anomaly", "air_quality_anomaly", "rain_event", "temporal_anomaly"}
         existing = self.db.query(EnvironmentalEvent).filter(
             EnvironmentalEvent.active == True,
             EnvironmentalEvent.event_type.in_(event_types),

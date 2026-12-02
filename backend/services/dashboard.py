@@ -6,9 +6,10 @@ from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
 from backend.agent.tools.env_tools import EnvironmentalToolKit
-from backend.database.models import EnvironmentalEvent, ForecastRun, ModelRun, Observation, SourceRun, Station
+from backend.database.models import EnvironmentalEvent, ForecastRun, ModelRun, Observation, ShortHorizonForecast, SourceRun, Station
 from backend.database.repository import EnvironmentalRepository
 from backend.monitoring.freshness import FreshnessMonitor, INVALID_OBSERVATION_QUALITY
+from backend.services.executive_brief import build_executive_brief
 from backend.services.source_catalog import get_source_catalog
 
 OBSERVATION_VARIABLES = (
@@ -32,7 +33,7 @@ def build_dashboard_snapshot(db: Session) -> dict:
     )
     repository = EnvironmentalRepository(db)
     toolkit = EnvironmentalToolKit(db)
-    observations = {
+    observation_payload = {
         variable_id: repository.get_latest_by_variable(variable_id)
         for variable_id in OBSERVATION_VARIABLES
     }
@@ -53,6 +54,11 @@ def build_dashboard_snapshot(db: Session) -> dict:
     models = db.query(ModelRun).join(
         Station, Station.id == ModelRun.station_id,
     ).filter(Station.active.is_(True)).order_by(desc(ModelRun.trained_at)).limit(50).all()
+    short_forecasts = db.query(ShortHorizonForecast, Station.name, Station.municipality).join(
+        Station, Station.id == ShortHorizonForecast.station_id,
+    ).filter(Station.active.is_(True)).order_by(
+        ShortHorizonForecast.horizon_minutes, Station.municipality, Station.name,
+    ).limit(5000).all()
     events = db.query(EnvironmentalEvent).filter(
         EnvironmentalEvent.active.is_(True),
     ).order_by(desc(EnvironmentalEvent.detected_at)).limit(12).all()
@@ -61,8 +67,11 @@ def build_dashboard_snapshot(db: Session) -> dict:
     for run in db.query(SourceRun).order_by(desc(SourceRun.finished_at), desc(SourceRun.id)).all():
         latest_runs.setdefault(run.source_id, run)
 
+    generated_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    freshness = FreshnessMonitor(db).get_valley_freshness_report("PM25")
+
     return {
-        "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "generated_at": generated_at,
         "refresh_after_seconds": 60,
         "stations": [{
             "id": station.id,
@@ -79,16 +88,25 @@ def build_dashboard_snapshot(db: Session) -> dict:
             "neighborhood": station.neighborhood,
         } for station in stations],
         "station_counts": station_counts,
-        "observations": observations,
+        "observations": observation_payload,
         "regional_forecasts": regional_forecasts,
         "regional_history": regional_history,
         "network_history": network_history,
         "model_forecasts": [record.to_dict() for record in forecasts],
+        "short_term_forecasts": [record.to_dict(station_name, municipality) for record, station_name, municipality in short_forecasts],
         "models": [record.to_dict() for record in models],
         "events": [event.to_dict() for event in events],
-        "freshness": FreshnessMonitor(db).get_valley_freshness_report("PM25"),
+        "freshness": freshness,
         "sources": get_source_catalog(db),
         "pipeline_runs": [run.to_dict() for run in latest_runs.values()],
+        "executive_brief": build_executive_brief(
+            observations=observation_payload,
+            regional_forecasts=regional_forecasts,
+            network_history=network_history,
+            events=[event.to_dict() for event in events],
+            freshness=freshness,
+            generated_at=generated_at,
+        ),
     }
 
 

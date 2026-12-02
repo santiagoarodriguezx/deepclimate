@@ -33,7 +33,7 @@ class StationAdapter:
         try:
             air_stations = self.fetch_air_quality_stations()
         except Exception as exc:
-            errors["air_quality"] = str(exc)
+            errors["air_quality"] = f"{type(exc).__name__}: {str(exc)[:300]}"
             air_stations = []
         for st in air_stations:
             repo.upsert_station(st)
@@ -43,7 +43,7 @@ class StationAdapter:
         try:
             meteo_stations = self.fetch_meteo_stations()
         except Exception as exc:
-            errors["meteorology"] = str(exc)
+            errors["meteorology"] = f"{type(exc).__name__}: {str(exc)[:300]}"
             meteo_stations = []
         for st in meteo_stations:
             repo.upsert_station(st)
@@ -60,55 +60,52 @@ class StationAdapter:
         """Parses https://siata.gov.co/CalidadAire/cadatos/Estaciones.txt"""
         url = "https://siata.gov.co/CalidadAire/cadatos/Estaciones.txt"
         stations = []
-        try:
-            resp = self.client.get(url)
-            if resp.status_code != 200:
-                return stations
+        resp = self.client.get(url)
+        if resp.status_code != 200:
+            raise RuntimeError(f"SIATA respondió HTTP {resp.status_code} al consultar el inventario de aire.")
 
-            text = self._decode_text(resp.content)
-            lines = [l.strip() for l in text.splitlines() if l.strip()]
-            reader = csv.DictReader(lines, skipinitialspace=True)
-            for row in reader:
-                code = (row.get("Nombre") or "").strip()
-                if not code:
-                    continue
+        text = self._decode_text(resp.content)
+        lines = [l.strip() for l in text.splitlines() if l.strip()]
+        reader = csv.DictReader(lines, skipinitialspace=True)
+        for row in reader:
+            code = (row.get("Nombre") or "").strip()
+            if not code:
+                continue
 
-                source_id = (row.get("Código") or "").strip()
-                name = (row.get("Nombre_Estacion") or row.get("Nombre_Largo") or code).strip()
-                muni = (row.get("Municipio") or "Medellín").strip()
+            source_id = (row.get("Código") or "").strip()
+            name = (row.get("Nombre_Estacion") or row.get("Nombre_Largo") or code).strip()
+            muni = (row.get("Municipio") or "Medellín").strip()
 
-                try:
-                    lat = float(row.get("Latitud", 0.0))
-                    lon = float(row.get("Longitud", 0.0))
-                except (ValueError, TypeError):
-                    continue
+            try:
+                lat = float(row.get("Latitud", 0.0))
+                lon = float(row.get("Longitud", 0.0))
+            except (ValueError, TypeError):
+                continue
 
-                if not (-90 <= lat <= 90 and -180 <= lon <= 180) or lat == 0.0 or lon == 0.0:
-                    continue
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180) or lat == 0.0 or lon == 0.0:
+                continue
 
-                measured_vars = []
-                for var_key, can_code in [
-                    ("PM2.5", "PM25"), ("PM10", "PM10"), ("NO", "NO"),
-                    ("NO2", "NO2"), ("Ozono", "O3"), ("CO", "CO"), ("SO2", "SO2")
-                ]:
-                    if row.get(var_key) == "1":
-                        measured_vars.append(can_code)
+            measured_vars = []
+            for var_key, can_code in [
+                ("PM2.5", "PM25"), ("PM10", "PM10"), ("NO", "NO"),
+                ("NO2", "NO2"), ("Ozono", "O3"), ("CO", "CO"), ("SO2", "SO2")
+            ]:
+                if row.get(var_key) == "1":
+                    measured_vars.append(can_code)
 
-                stations.append({
-                    "id": code,
-                    "source_id": source_id,
-                    "name": name,
-                    "code": code,
-                    "municipality": muni,
-                    "latitude": lat,
-                    "longitude": lon,
-                    "altitude": None,
-                    "station_type": "air_quality",
-                    "active": True,
-                    "metadata_json": json.dumps({"measured_variables": measured_vars})
-                })
-        except Exception:
-            raise
+            stations.append({
+                "id": code,
+                "source_id": source_id,
+                "name": name,
+                "code": code,
+                "municipality": muni,
+                "latitude": lat,
+                "longitude": lon,
+                "altitude": None,
+                "station_type": "air_quality",
+                "active": True,
+                "metadata_json": json.dumps({"measured_variables": measured_vars})
+            })
 
         return stations
 
@@ -116,41 +113,38 @@ class StationAdapter:
         """Parses https://siata.gov.co/data/siata_app/PluviometricaMeteo.json"""
         url = "https://siata.gov.co/data/siata_app/PluviometricaMeteo.json"
         stations = []
-        try:
-            resp = self.client.get(url)
-            if resp.status_code != 200:
-                return stations
+        resp = self.client.get(url)
+        if resp.status_code != 200:
+            raise RuntimeError(f"SIATA respondió HTTP {resp.status_code} al consultar el inventario meteorológico.")
 
-            data = resp.json()
-            raw_stations = data.get("estaciones", [])
-            for st in raw_stations:
-                code_id = str(st.get("codigo"))
-                st_id = f"METEO-{code_id}"
-                name = st.get("nombre", f"Estación Meteorológica {code_id}")
-                muni = st.get("ciudad", "Medellín")
-                lat = float(st.get("latitud", 0.0))
-                lon = float(st.get("longitud", 0.0))
+        data = resp.json()
+        raw_stations = data.get("estaciones", [])
+        for st in raw_stations:
+            code_id = str(st.get("codigo"))
+            st_id = f"METEO-{code_id}"
+            name = st.get("nombre", f"Estación Meteorológica {code_id}")
+            muni = st.get("ciudad", "Medellín")
+            lat = float(st.get("latitud", 0.0))
+            lon = float(st.get("longitud", 0.0))
 
-                if not (-90 <= lat <= 90 and -180 <= lon <= 180) or lat == 0.0 or lon == 0.0:
-                    continue
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180) or lat == 0.0 or lon == 0.0:
+                continue
 
-                stations.append({
-                    "id": st_id,
-                    "source_id": code_id,
-                    "name": name,
-                    "code": st_id,
-                    "municipality": muni,
-                    "latitude": lat,
-                    "longitude": lon,
-                    "altitude": None,
-                    "station_type": "meteorology",
-                    "active": True,
-                    "subbasin": st.get("subcuenca"),
-                    "neighborhood": st.get("barrio"),
-                    "metadata_json": json.dumps({"comuna": st.get("comuna", "")})
-                })
-        except Exception:
-            raise
+            stations.append({
+                "id": st_id,
+                "source_id": code_id,
+                "name": name,
+                "code": st_id,
+                "municipality": muni,
+                "latitude": lat,
+                "longitude": lon,
+                "altitude": None,
+                "station_type": "meteorology",
+                "active": True,
+                "subbasin": st.get("subcuenca"),
+                "neighborhood": st.get("barrio"),
+                "metadata_json": json.dumps({"comuna": st.get("comuna", "")})
+            })
 
         return stations
 

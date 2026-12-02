@@ -14,7 +14,9 @@ Plataforma autónoma de inteligencia meteorológica y ambiental para el Valle de
 - Mapa del Valle con MapLibre GL y teselas vectoriales OpenFreeMap/OpenStreetMap, capas SIATA por variable, pronóstico regional y NASA GIBS IMERG/MODIS con leyendas, opacidad y tiempos disponibles del catálogo.
 - Cobertura por variable, hora válida, antigüedad, calidad del registro y latencia de cada ciclo de proveedor.
 - Tendencias de contaminación calculadas como mediana horaria entre estaciones SIATA validadas; acumulados 1/3/6/24 h proceden solo de pronóstico Open-Meteo cuando hay una serie horaria completa.
-- Modelo Ridge autoregresivo por estación para PM2.5, con validación temporal y baseline de persistencia; un candidato solo se promueve si lo supera.
+- Modelo Ridge autoregresivo por estación para PM2.5, con evaluación walk-forward por horizonte y comparación contra persistencia, seasonal naive y campeón vigente.
+- Agrupamientos exploratorios basados en una semana de promedios horarios, variabilidad, percentil 95, ciclos diurnos y altitud cuando está disponible.
+- Eventos de anomalía temporal persistidos solo cuando hay historial suficiente y una corrida continua; la alerta indica una desviación estadística, no una falla confirmada del sensor.
 - Jev combina reglas deterministas auditables con evidencia de SIATA, pronósticos y análisis. NVIDIA NIM se consulta por API remota para explicar esa evidencia; OpenRouter es un proveedor remoto alternativo.
 - Ciclos independientes para SIATA, fuentes externas y selección automática de modelos, con checkpoints y leases persistidos en la base de datos.
 - Un único snapshot de lectura consolida observaciones, pronóstico, análisis regional, estaciones, eventos, modelos y salud del pipeline; la interfaz se actualiza cada minuto sin acciones de operador.
@@ -75,15 +77,22 @@ Next.js App Router, React, TypeScript y Tailwind CSS. El diseño usa una paleta 
 |---|---|
 | `/` | Vista central con sensores, pronósticos, estaciones, mapa OpenFreeMap, capas IMERG/MODIS, tendencias SIATA, NASA POWER, conectores, eventos y métricas ML. React Query actualiza el snapshot cada 60 s. |
 | `/stations/[stationId]` | Ficha opcional desde un marcador del mapa; lecturas históricas y pronósticos persistidos automáticamente. |
-| `/models`, `/stations`, `/assistant`, `/sources`, `/satellite`, `/operations` | Redirigen al panorama central para evitar dashboards y operaciones independientes. |
+| `/models` | Elegibilidad por estación/horizonte, registro de modelos y agrupamientos exploratorios. |
+| `/stations` | Inventario filtrable de estaciones y acceso a fichas. |
+| `/assistant` | Jev con acceso configurado, evidencia de herramientas y límites visibles. |
+| `/sources` | Estado, procedencia y últimas ejecuciones de conectores. |
+| `/satellite` | Capas y productos visuales NASA GIBS con vigencia publicada. |
+| `/operations` | Estado operativo del scheduler, frescura y eventos. |
 
 La capa API está en `frontend/lib/api.ts`; los hooks TanStack están en `frontend/lib/hooks/`. El proxy de Next.js envía `/api/*` al backend usando una variable de servidor. La interfaz incluye estados de carga, error y ausencia de datos; no usa métricas de relleno.
 
 ## Machine Learning y Jev
 
-El modelo disponible es un Ridge autoregresivo para PM2.5 por estación, con rezagos horarios 1, 2 y 24, media móvil de seis horas y validación cronológica sobre un segmento continuo. Exige al menos 72 puntos horarios consecutivos y registra MAE, RMSE y R² cuando corresponde. La predicción compara contra persistencia; un candidato que no la supera no se promueve. El intervalo derivado del error no es una garantía calibrada para extremos.
+El candidato Ridge para PM2.5 por estación usa rezagos horarios 1, 2 y 24, media móvil de seis horas y ciclos diarios/semanales locales. La elegibilidad se evalúa por horizonte (24, 48 o 72 horas) con historial continuo mínimo de 336 horas de entrenamiento más tres ventanas de validación del horizonte solicitado. Se registran MAE, RMSE y sesgo; la promoción exige superar el peor baseline entre persistencia y seasonal naive, además del campeón vigente del mismo horizonte. Los horizontes 48 y 72 horas son experimentales. Los resultados son puntuales: no se publican bandas de incertidumbre sin calibración.
 
-La tarea automática explora todas las estaciones con al menos 72 observaciones recientes; la continuidad horaria y calidad se comprueban durante entrenamiento. Un segundo worker horario guarda los tres horizontes para cada estación con un modelo aprobado y datos no vencidos. Si faltan datos, el registro conserva el estado y el motivo en lugar de fabricar una predicción. No existe todavía modelo entrenado de lluvia ni fusión de pronóstico externo con sensores SIATA: hacen falta series locales pareadas y suficientes para validación temporal sin leakage.
+El screening automático revisa todas las estaciones candidatas; elegibilidad y razón de exclusión se consultan en `/api/ml/training-eligibility`. El worker persiste un modelo y un pronóstico independientes por horizonte para cada estación elegible con datos no vencidos. Si faltan datos o continuidad, conserva el estado y el motivo en lugar de fabricar una predicción. Los agrupamientos descriptivos comparan features temporales PM2.5 de siete días, con escalado, imputación mediana y diagnóstico de separación matemática; no atribuyen fuentes ni riesgos. Las correlaciones horarias usan solo horas exactas coincidentes, requieren diez pares variables y reportan valores p nominales sin corrección de autocorrelación. No existe todavía modelo de lluvia ni fusión de pronóstico externo con sensores SIATA: faltan series locales pareadas y suficientes para validación temporal sin leakage.
+
+Las alertas temporales identifican tramos inusuales dentro de la serie reciente; no clasifican automáticamente un sensor como defectuoso. Los intervalos de confianza del pronóstico y las afirmaciones causales quedan fuera del producto mientras no haya calibración o diseño de validación apropiado.
 
 Jev usa un motor de decisión determinista y tipado para habilitar ingestas y aceptar modelos. La solicitud especifica Typesafe, pero esta copia del proyecto no contiene SDK, URL de servicio ni contrato de petición/respuesta; por eso el proveedor figura como no disponible y no se inventa una integración. Cuando `NVIDIA_API_KEY` está configurada, las explicaciones se envían a NVIDIA NIM en `integrate.api.nvidia.com`; si no, puede usarse OpenRouter cuando tenga credenciales. Sin proveedor configurado, responde el resumen determinista de la evidencia. La clave permanece en el backend. No se instalan pesos, CUDA, PyTorch ni contenedores NIM locales. La pregunta del usuario y un resumen de evidencia se envían al proveedor remoto; no incluyas datos sensibles.
 
@@ -107,7 +116,7 @@ El estado actual no ofrece todavía una fuente de imágenes IDEAM georreferencia
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+uv sync --locked
 Copy-Item .env.example .env
 Copy-Item frontend/.env.local.example frontend/.env.local
 ```
@@ -126,11 +135,71 @@ npm ci
 npm run dev
 ```
 
-Abre `http://127.0.0.1:3000`; FastAPI sirve `/docs` en `http://127.0.0.1:8000/docs`. La aplicación crea las tablas nuevas al iniciar. SIATA y los conectores externos se ejecutan de forma independiente; si una fuente falla, sus errores y reintentos no detienen las demás.
+Para ejecutar el scheduler independiente en otra terminal, desactiva los workers embebidos en el API (`DEEPCLIMATE_EMBEDDED_WORKERS=false`) y ejecuta `uv run python -m backend.scheduler_main`. Un trabajo habilitado también puede dispararse una sola vez con la CLI manual; esta reclama y renueva el mismo lease persistente para no solaparse con el scheduler:
+
+```powershell
+uv run python -m backend.job_runner siata_historical
+uv run python -m backend.job_runner automl
+uv run python -m backend.job_runner model_forecasts
+```
+
+La CLI solo lista trabajos habilitados por sus variables `*_ENABLED`; las decisiones de ingesta siguen respetando la configuración y registran el resultado. El backfill permanece acotado por archivo/hojas según `.env.example`.
+
+Abre `http://127.0.0.1:3000`; FastAPI sirve `/docs` en `http://127.0.0.1:8000/docs`. En desarrollo, el backend crea tablas nuevas al iniciar. Para producción, configura `DEEPCLIMATE_AUTO_CREATE_SCHEMA=false` y aplica las migraciones antes de iniciar los servicios. SIATA y los conectores externos se ejecutan de forma independiente; si una fuente falla, sus errores y reintentos no detienen las demás.
+
+## Migraciones y backups SQLite
+
+Para una base vacía:
+
+```powershell
+uv run alembic upgrade head
+```
+
+La migración inicial se niega a actuar sobre una base que ya contiene tablas. Para incorporar una base existente, primero crea un backup consistente y verifica su integridad:
+
+```powershell
+uv run python -m backend.database.backup create
+uv run python -m backend.database.backup verify data/backups/<archivo>.db
+```
+
+Compara su esquema completo con `migrations/versions/` antes de marcarla como administrada por Alembic. Solo después de esa comparación, y manteniendo el backup, se puede ejecutar `uv run alembic stamp head`. Nunca ejecutes `stamp` solo para evitar el error de migración.
+
+Restaura siempre a un archivo nuevo:
+
+```powershell
+uv run python -m backend.database.backup restore data/backups/<archivo>.db --destination data/restore/siata_intelligence.db
+uv run python -m backend.database.backup verify data/restore/siata_intelligence.db
+```
+
+El comando de restauración se niega a sobrescribir un destino existente. El backup en línea admite SQLite; otros motores requieren su herramienta nativa de respaldo.
+
+## Contenedores
+
+Con Docker Compose instalado y `.env` creado desde `.env.example`, inicia los cuatro servicios:
+
+```powershell
+docker compose up --build -d
+docker compose ps
+docker compose logs -f api scheduler
+```
+
+El servicio de migraciones prepara la base vacía antes del API; API y scheduler comparten el volumen persistente `deepclimate_data`. El API y el frontend se enlazan solo a loopback (`127.0.0.1:8000` y `127.0.0.1:3000`). Para acceso fuera del equipo, colócalos detrás de un proxy HTTPS y aplica límites de solicitudes del agente en ese proxy.
+
+Para apagar los servicios, ejecuta `docker compose down`. El volumen de datos se conserva. Para sacar un backup consistente desde el contenedor:
+
+```powershell
+docker compose exec api python -m backend.database.backup create
+```
+
+Las claves NVIDIA, OpenRouter y Jev se leen desde variables de entorno y no se incorporan en imágenes. Para habilitar Jev configura `DEEPCLIMATE_INTERNAL_API_KEY` con el mismo valor para backend y frontend, y define usuario y contraseña antes de iniciar sesión en la página del agente.
 
 ## Configuración
 
 Las variables completas y valores seguros están en `.env.example` y `frontend/.env.local.example`.
+
+Para habilitar Jev, configura una clave interna aleatoria y larga con el mismo valor en el entorno del backend y en `frontend/.env.local`. Configura además en el frontend `DEEPCLIMATE_AGENT_USERNAME`, `DEEPCLIMATE_AGENT_PASSWORD` y `DEEPCLIMATE_PUBLIC_ORIGIN` con el origen exacto de la página, incluido el puerto. En la página de Jev, usa «Iniciar sesión en Jev». Sin configuración, el acceso permanece deshabilitado. Nunca incluyas estas credenciales en variables `NEXT_PUBLIC_*` ni en Git.
+
+Esta autenticación compartida es adecuada solo para instalaciones restringidas; no ofrece cuentas individuales, cierre de sesión fiable ni MFA. Fuera de loopback requiere HTTPS y un proxy con límites de solicitudes y protección de credenciales; mantén FastAPI accesible solo desde servicios confiables. Los límites internos son por proceso y no coordinan múltiples instancias. El acceso y el flujo de autenticación requieren validación antes de desplegar.
 
 | Variable | Uso |
 |---|---|
@@ -153,16 +222,25 @@ Cada ciclo puede deshabilitarse con `false`. No se requieren credenciales Typesa
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/api/health` | Estado del servicio y frescura. |
+| GET | `/api/health`, `/api/health/live`, `/api/health/ready` | Estado agregado, liveness del proceso y readiness de base de datos. |
 | GET | `/api/dashboard` | Snapshot consolidado para la vista única. |
 | GET | `/api/stations`, `/api/stations/{id}` | Inventario y detalle. |
 | GET | `/api/observations/latest`, `/api/observations/timeseries` | Observaciones SIATA. |
 | GET | `/api/freshness`, `/api/events` | Disponibilidad y eventos. |
-| GET | `/api/sources`, `/api/sources/gibs` | Catálogo y metadatos disponibles de capas. |
+| GET | `/api/sources`, `/api/sources/data`, `/api/sources/gibs` | Catálogo, datos regionales persistidos y metadatos disponibles de capas. |
 | GET | `/api/regional/forecast`, `/api/regional/history` | Pronósticos y análisis regionales con procedencia. |
-| GET | `/api/jev/decisions` | Auditoría de políticas. |
-| GET | `/api/ml/models`, `/api/ml/forecasts`, `/api/ml/anomalies` | Modelos evaluados, pronósticos automáticos y análisis. |
+| GET | `/api/ml/models`, `/api/ml/training-eligibility`, `/api/ml/forecasts` | Modelos, cobertura por horizonte y pronósticos automáticos. |
+| GET | `/api/ml/anomalies`, `/api/ml/correlations`, `/api/ml/clusters` | Anomalías, asociaciones horarias descriptivas y perfiles multivariables exploratorios. |
+| GET | `/api/scheduler/status`, `/api/jev/decisions` | Leases, latidos, última corrida y decisiones auditables. |
 | POST | `/api/agent/query` | Preguntas a Jev con evidencia del proyecto. |
+
+## Documentación técnica
+
+- [Arquitectura](docs/architecture.md) y [fuentes](docs/data-sources.md).
+- [Calidad de datos](docs/data-quality.md), [ingesta](docs/ingestion.md) y [scheduler](docs/scheduler.md).
+- [Machine learning](docs/machine-learning.md) y [validación de modelos](docs/model-validation.md).
+- [Agente Jev](docs/jev-agent.md) y [seguridad](docs/security.md).
+- [Despliegue](docs/deployment.md), [operaciones](docs/operations.md) y [backup/recuperación](docs/backup-and-recovery.md).
 
 ## Verificación
 

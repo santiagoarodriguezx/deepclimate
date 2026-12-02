@@ -5,6 +5,7 @@ Maintains continuous freshness without fragile scraping.
 """
 
 import datetime
+import json
 from typing import List, Dict, Any
 from sqlalchemy.orm import Session
 from backend.database.repository import EnvironmentalRepository
@@ -49,7 +50,7 @@ class AirQualityAdapter:
                 if not observations:
                     errors[layer_key] = "La capa no devolvió observaciones válidas."
             except Exception as exc:
-                errors[layer_key] = str(exc)
+                errors[layer_key] = f"{type(exc).__name__}: {str(exc)[:300]}"
 
         return {
             "total_inserted": total_ingested,
@@ -60,104 +61,97 @@ class AirQualityAdapter:
 
     def _fetch_layer(self, id_capa: str, variable_id: str, unit: str, repo: EnvironmentalRepository) -> List[Dict[str, Any]]:
         observations = []
-        try:
-            resp = self.client.post(self.LAYER_URL, data={"id_capa": id_capa})
-            if resp.status_code != 200:
-                return observations
+        resp = self.client.post(self.LAYER_URL, data={"id_capa": id_capa})
+        if resp.status_code != 200:
+            raise RuntimeError(f"SIATA respondió HTTP {resp.status_code} para la capa {id_capa}.")
 
-            data = resp.json()
-            if data.get("status") != "ok":
-                return observations
+        data = resp.json()
+        if data.get("status") != "ok":
+            raise RuntimeError(f"SIATA no confirmó la capa {id_capa}: status={data.get('status')!r}.")
 
-            for feat in data.get("feature_vector", []):
-                attrs = feat.get("atributos", {})
-                desc = attrs.get("descripcion", {})
+        for feat in data.get("feature_vector", []):
+            attrs = feat.get("atributos", {})
+            desc = attrs.get("descripcion", {})
 
-                raw_code = desc.get("Codigo", {}).get("valor_numerico")
-                if raw_code is None:
-                    raw_code = desc.get("Codigo", {}).get("valor_alfanumerico")
-                if raw_code is None:
+            raw_code = desc.get("Codigo", {}).get("valor_numerico")
+            if raw_code is None:
+                raw_code = desc.get("Codigo", {}).get("valor_alfanumerico")
+            if raw_code is None:
+                continue
+
+            try:
+                source_id = str(int(float(raw_code)))
+            except (ValueError, TypeError):
+                source_id = str(raw_code).strip()
+
+            if not source_id:
+                continue
+
+            # Resolve SIATA's numeric code to the inventory's stable station code.
+            st = repo.get_station_by_id_or_code(source_id)
+            if not st:
+                st = repo.get_station_by_id_or_code(f"SIATA-{source_id}")
+            try:
+                coords = json.loads(feat.get("geometry_text") or "{}").get("coordinates", [])
+                longitude, latitude = float(coords[0]), float(coords[1])
+                if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
                     continue
+            except (TypeError, ValueError, IndexError, AttributeError):
+                continue
 
-                try:
-                    source_id = str(int(float(raw_code)))
-                except (ValueError, TypeError):
-                    source_id = str(raw_code).strip()
-
-                if not source_id:
-                    continue
-
-                # Resolve SIATA's numeric code to the inventory's stable station code.
-                st = repo.get_station_by_id_or_code(source_id)
-                if not st:
-                    st = repo.get_station_by_id_or_code(f"SIATA-{source_id}")
-                try:
-                    import json
-                    coords = json.loads(feat.get("geometry_text") or "{}").get("coordinates", [])
-                    longitude, latitude = float(coords[0]), float(coords[1])
-                    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
-                        continue
-                except (TypeError, ValueError, IndexError, AttributeError):
-                    continue
-
-                if not st:
-                    st = self._nearest_inventory_station(repo, latitude, longitude)
-                if not st:
-                    muni = desc.get("Municipio", {}).get("valor_alfanumerico") or "Medellín"
-                    st = repo.upsert_station({
-                        "id": f"SIATA-{source_id}",
-                        "source_id": source_id,
-                        "name": f"Estación SIATA {source_id}",
-                        "code": f"SIATA-{source_id}",
-                        "municipality": muni,
-                        "latitude": latitude,
-                        "longitude": longitude,
-                        "station_type": "air_quality",
-                        "active": True
-                    })
-
-                # Extract observation value (SIATA often stores values as string in valor_alfanumerico)
-                raw_val = None
-                concentration = desc.get("concentracion_maximo_operador", {})
-                raw_val = concentration.get("valor_numerico")
-                if raw_val is None:
-                    raw_val = concentration.get("valor_alfanumerico")
-
-                if raw_val is None:
-                    continue
-
-                try:
-                    val = float(raw_val)
-                    if val < 0:
-                        continue
-                except (ValueError, TypeError):
-                    continue
-
-                # Extract observation timestamp
-                ts_str = desc.get("fecha_ultima_actualizacion", {}).get("valor_alfanumerico")
-                obs_time = parse_siata_local_time(ts_str)
-                if obs_time is None:
-                    continue
-
-                # Quality indicator
-                quality_status = "good"
-                if val > 300:
-                    quality_status = "extreme_value"
-
-                observations.append({
-                    "station_id": st.id,
-                    "variable_id": variable_id,
-                    "observed_at": obs_time,
-                    "value": float(val),
-                    "raw_value": str(val),
-                    "unit": unit,
-                    "quality_code": "realtime_ok",
-                    "quality_status": quality_status,
-                    "source": "siata_layer_service"
+            if not st:
+                st = self._nearest_inventory_station(repo, latitude, longitude)
+            if not st:
+                muni = desc.get("Municipio", {}).get("valor_alfanumerico") or "Medellín"
+                st = repo.upsert_station({
+                    "id": f"SIATA-{source_id}",
+                    "source_id": source_id,
+                    "name": f"Estación SIATA {source_id}",
+                    "code": f"SIATA-{source_id}",
+                    "municipality": muni,
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "station_type": "air_quality",
+                    "active": True
                 })
 
-        except Exception:
-            raise
+            # Extract observation value (SIATA often stores values as string in valor_alfanumerico)
+            concentration = desc.get("concentracion_maximo_operador", {})
+            raw_val = concentration.get("valor_numerico")
+            if raw_val is None:
+                raw_val = concentration.get("valor_alfanumerico")
+            if raw_val is None:
+                continue
+
+            try:
+                val = float(raw_val)
+                if val < 0:
+                    continue
+            except (ValueError, TypeError):
+                continue
+
+            # Extract observation timestamp
+            ts_str = desc.get("fecha_ultima_actualizacion", {}).get("valor_alfanumerico")
+            obs_time = parse_siata_local_time(ts_str)
+            if obs_time is None:
+                continue
+
+            # Quality indicator
+            quality_status = "good"
+            if val > 300:
+                quality_status = "extreme_value"
+
+            observations.append({
+                "station_id": st.id,
+                "variable_id": variable_id,
+                "observed_at": obs_time,
+                "value": float(val),
+                "raw_value": str(val),
+                "unit": unit,
+                "quality_code": "realtime_ok",
+                "quality_status": quality_status,
+                "source": "siata_layer_service"
+            })
 
         return observations
 

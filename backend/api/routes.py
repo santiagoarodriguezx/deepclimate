@@ -6,7 +6,9 @@ Exposes clean REST APIs for Frontend, Agent, ML models, and Observability.
 import datetime
 from typing import Optional
 from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.database.connection import get_db_session
@@ -17,8 +19,12 @@ from backend.monitoring.freshness import FreshnessMonitor, INVALID_OBSERVATION_Q
 from backend.agent.jev import JevAgent
 from backend.agent.tools.env_tools import EnvironmentalToolKit
 from backend.services.dashboard import build_dashboard_snapshot
+from backend.services.clustering import build_station_features
+from backend.services.scheduler import build_scheduler_status
 from backend.services.source_catalog import get_source_catalog
 from backend.services.gibs import get_gibs_layers
+from backend.services.provenance import gridded_provenance
+from backend.api.security import require_agent_access
 
 router = APIRouter(prefix="/api")
 
@@ -123,12 +129,28 @@ def get_regional_source_data(
         RegionalDatum.valid_at >= now - datetime.timedelta(hours=hours),
     ).order_by(RegionalDatum.valid_at, RegionalDatum.issued_at.desc()).limit(limit)
     rows = query.all()
+    data = []
+    for row in rows:
+        item = row.to_dict()
+        item["measurement_type"] = "gridded_model"
+        data.append(item)
+    first = rows[0] if rows else None
     return {
         "source_id": source_id,
         "variable_id": variable_id,
         "record_type": record_type,
+        "measurement_type": "gridded_model",
         "records_count": len(rows),
-        "data": [row.to_dict() for row in rows],
+        "provenance": gridded_provenance(
+            source=source_id,
+            valid_at=first.valid_at.isoformat() if first else None,
+            fetched_at=first.fetched_at.isoformat() if first and first.fetched_at else None,
+            spatial_resolution=first.spatial_resolution if first else "no disponible",
+            temporal_resolution=first.temporal_resolution if first else "no disponible",
+            quality_status=first.quality_status if first else None,
+            issued_at=first.issued_at.isoformat() if first and first.issued_at else None,
+        ),
+        "data": data,
     }
 
 
@@ -177,6 +199,7 @@ def get_anomalies(
 def get_model_runs(
     station_id: str = Query(..., min_length=1, max_length=64),
     variable_id: str = Query("PM25", min_length=1, max_length=32),
+    horizon_hours: Optional[int] = Query(None, ge=1, le=72),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db_session),
 ):
@@ -184,7 +207,21 @@ def get_model_runs(
     station = repo.get_station_by_id_or_code(station_id)
     if not station:
         raise HTTPException(status_code=404, detail="Estación no encontrada.")
-    return [run.to_dict() for run in repo.get_model_runs(station.id, variable_id, limit)]
+    return [run.to_dict() for run in repo.get_model_runs(station.id, variable_id, limit, horizon_hours)]
+
+
+@router.get("/ml/training-eligibility")
+def get_training_eligibility(
+    station_id: str = Query(..., min_length=1, max_length=64),
+    variable_id: str = Query("PM25", min_length=1, max_length=32),
+    horizon_hours: int = Query(24, ge=1, le=72),
+    db: Session = Depends(get_db_session),
+):
+    """Read-only, horizon-specific dataset eligibility; does not train or promote."""
+    result = EnvironmentalToolKit(db).get_training_eligibility(station_id, variable_id, horizon_hours)
+    if result["status"] == "station_not_found":
+        raise HTTPException(status_code=404, detail="Estación no encontrada.")
+    return result
 
 
 @router.get("/ml/forecasts")
@@ -214,7 +251,7 @@ def get_correlations(
     station_id: str = Query("MED-PJIC"),
     var_a: str = Query("rain"),
     var_b: str = Query("PM25"),
-    days: int = Query(14),
+    days: int = Query(14, ge=1, le=90),
     db: Session = Depends(get_db_session)
 ):
     toolkit = EnvironmentalToolKit(db)
@@ -223,19 +260,13 @@ def get_correlations(
 
 @router.get("/ml/clusters")
 def get_clusters(db: Session = Depends(get_db_session)):
-    repo = EnvironmentalRepository(db)
-    features = [
-        {"station_id": row["station_id"], "station_name": row["station_name"],
-         "municipality": row["municipality"], "current_pm25": row["value"]}
-        for row in repo.get_latest_by_variable("PM25")
-        if row["station_type"] == "air_quality" and row["quality_status"] not in INVALID_OBSERVATION_QUALITY
-        and is_recent_observation(row.get("observed_at"))
-    ]
+    features, data_diagnostics = build_station_features(db)
     toolkit = EnvironmentalToolKit(db)
-    return toolkit.clustering_engine.cluster_stations(features)
+    result = toolkit.clustering_engine.cluster_stations(features)
+    return {**result, "data_diagnostics": data_diagnostics}
 
 
-@router.post("/agent/query")
+@router.post("/agent/query", dependencies=[Depends(require_agent_access)])
 def ask_jev(request: QueryRequest, db: Session = Depends(get_db_session)):
     """
     Submits an analytical question to Jev.
@@ -243,6 +274,44 @@ def ask_jev(request: QueryRequest, db: Session = Depends(get_db_session)):
     """
     agent = JevAgent(db)
     return agent.process_query(request.query)
+
+
+@router.get("/scheduler/status")
+def get_scheduler_status(db: Session = Depends(get_db_session)):
+    """Per-worker leases, last runs and in-process state for observability."""
+    return build_scheduler_status(db)
+
+
+@router.get("/health/live")
+def liveness_check():
+    """Process liveness: no dependency is touched, so k8s restarts only on a dead API."""
+    return {"status": "alive", "platform": "DeepClimate"}
+
+
+@router.get("/health/ready")
+def readiness_check(db: Session = Depends(get_db_session)):
+    """Readiness: the API can serve only when the database answers a query."""
+    checked_at = datetime.datetime.utcnow().isoformat()
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "platform": "DeepClimate",
+                "checked_at": checked_at,
+                "database": f"unavailable: {type(exc).__name__}",
+            },
+        )
+    freshness = FreshnessMonitor(db).get_valley_freshness_report("PM25")
+    return {
+        "status": "ready",
+        "platform": "DeepClimate",
+        "checked_at": checked_at,
+        "database": "ok",
+        "stations_online": freshness["stations_online"],
+    }
 
 
 @router.get("/health")

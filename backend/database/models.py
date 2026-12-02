@@ -179,6 +179,8 @@ class ModelRun(Base):
     model_name = Column(String(128), nullable=False)
     station_id = Column(String(64), nullable=False, index=True)
     variable_id = Column(String(32), nullable=False, index=True)
+    # NULL identifies a legacy run that has no horizon-specific evaluation.
+    horizon_hours = Column(Integer, nullable=True, index=True)
     trained_at = Column(DateTime, nullable=False)
     training_points = Column(Integer, nullable=False)
     validation_points = Column(Integer, nullable=False)
@@ -189,20 +191,26 @@ class ModelRun(Base):
 
     def to_dict(self, include_artifact: bool = False):
         import json
+        artifact = json.loads(self.artifact_json or "{}")
         result = {
             "id": self.id,
             "model_name": self.model_name,
+            "model_version": artifact.get("model_version"),
             "station_id": self.station_id,
             "variable_id": self.variable_id,
+            "horizon_hours": self.horizon_hours,
             "trained_at": self.trained_at.isoformat() if self.trained_at else None,
             "training_points": self.training_points,
             "validation_points": self.validation_points,
             "train_start": self.train_start.isoformat() if self.train_start else None,
             "train_end": self.train_end.isoformat() if self.train_end else None,
+            "training_window_hours": artifact.get("training_window_hours"),
+            "features": artifact.get("features", []),
+            "validation_method": artifact.get("validation_method"),
             "metrics": json.loads(self.metrics_json),
         }
         if include_artifact:
-            result["artifact"] = json.loads(self.artifact_json)
+            result["artifact"] = artifact
         return result
 
 
@@ -239,6 +247,63 @@ class ForecastRun(Base):
             "reason": self.reason,
             "metrics": json.loads(self.metrics_json or "{}"),
             "forecast": json.loads(self.forecast_json or "[]"),
+            "experimental": self.horizon_hours >= 48,
+            "uncertainty_status": "unavailable",
+        }
+
+
+class ShortHorizonForecast(Base):
+    """Latest experimental, station-level PM2.5 baseline forecast per horizon."""
+
+    __tablename__ = "short_horizon_forecasts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    station_id = Column(String(64), ForeignKey("stations.id"), nullable=False, index=True)
+    variable_id = Column(String(32), nullable=False, index=True)
+    horizon_minutes = Column(Integer, nullable=False)
+    generated_at = Column(DateTime, nullable=False, index=True)
+    valid_at = Column(DateTime, nullable=True, index=True)
+    source_observation_at = Column(DateTime, nullable=True)
+    status = Column(String(32), nullable=False, index=True)
+    model_name = Column(String(96), nullable=False)
+    model_version = Column(String(32), nullable=False)
+    prediction = Column(Float, nullable=True)
+    persistence_prediction = Column(Float, nullable=True)
+    lower = Column(Float, nullable=True)
+    upper = Column(Float, nullable=True)
+    quality_score = Column(Float, nullable=True)
+    metrics_json = Column(Text, nullable=False, default="{}")
+    reason = Column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("station_id", "variable_id", "horizon_minutes", name="uq_short_forecast_station_variable_horizon"),
+    )
+
+    def to_dict(self, station_name: str | None = None, municipality: str | None = None):
+        import json
+        return {
+            "id": self.id,
+            "station_id": self.station_id,
+            "station_name": station_name,
+            "municipality": municipality,
+            "variable_id": self.variable_id,
+            "horizon_minutes": self.horizon_minutes,
+            "generated_at": self.generated_at.isoformat() if self.generated_at else None,
+            "valid_at": self.valid_at.isoformat() if self.valid_at else None,
+            "source_observation_at": self.source_observation_at.isoformat() if self.source_observation_at else None,
+            "status": self.status,
+            "model_name": self.model_name,
+            "model_version": self.model_version,
+            "prediction": self.prediction,
+            "persistence_prediction": self.persistence_prediction,
+            "lower": None,
+            "upper": None,
+            "quality_score": self.quality_score,
+            "metrics": json.loads(self.metrics_json or "{}"),
+            "reason": self.reason,
+            "unit": "µg/m³",
+            "source_id": "siata",
+            "record_type": "experimental_forecast",
         }
 
 

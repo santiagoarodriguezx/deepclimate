@@ -7,11 +7,14 @@ Consumes:
 """
 
 import datetime
+import logging
 import math
 from typing import List, Dict, Any
 from sqlalchemy.orm import Session
 from backend.database.repository import EnvironmentalRepository
 from backend.ingestion.siata.client import SiataClient
+
+logger = logging.getLogger(__name__)
 
 
 class MeteorologyAdapter:
@@ -89,7 +92,7 @@ class MeteorologyAdapter:
                 if not observations:
                     errors[feed] = "El feed no devolvió observaciones válidas."
             except Exception as exc:
-                errors[feed] = str(exc)
+                errors[feed] = f"{type(exc).__name__}: {str(exc)[:300]}"
 
         # 2. Query detailed telemetry for sample weather stations (temp, humidity, wind)
         telemetry_obs = []
@@ -172,8 +175,39 @@ class MeteorologyAdapter:
                         "source": "siata_station_telemetry"
                     })
 
+                # Surface pressure (hPa)
+                pressure = self._number(d.get("p"))
+                if pressure is not None and 800 <= pressure <= 1100:
+                    telemetry_obs.append({
+                        "station_id": st_id,
+                        "variable_id": "pressure",
+                        "observed_at": obs_time,
+                        "value": pressure,
+                        "raw_value": str(d["p"]),
+                        "unit": "hPa",
+                        "quality_code": "realtime",
+                        "quality_status": "good",
+                        "source": "siata_station_telemetry"
+                    })
+
+                # Rain accumulated over the last hour; the interval is published by the feed.
+                rain_1h = self._number(d.get("p1h"))
+                if rain_1h is not None and 0 <= rain_1h <= 500:
+                    telemetry_obs.append({
+                        "station_id": st_id,
+                        "variable_id": "rain",
+                        "observed_at": obs_time,
+                        "value": rain_1h,
+                        "raw_value": str(d["p1h"]),
+                        "unit": "mm (acumulado 1 h)",
+                        "quality_code": "accumulation_1h",
+                        "quality_status": "good",
+                        "source": "siata_station_telemetry_p1h"
+                    })
+
             except Exception as exc:
-                errors[f"station_{st_code}"] = str(exc)
+                logger.warning("Station telemetry failed station=%s", st_code, exc_info=True)
+                errors[f"station_{st_code}"] = f"{type(exc).__name__}: {str(exc)[:300]}"
                 continue
 
         total_inserted += repo.bulk_insert_observations(telemetry_obs)
