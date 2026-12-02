@@ -30,11 +30,14 @@ Committed incrementally; each phase records decisions, verification and pending 
 - [ ] Secrets review and rotation guidance.
 
 ### Phase 1 — Frontend recovery
-- [ ] Restore satellite page view (remove broken import).
-- [ ] Fix React purity / hydration (`Date.now()` in render).
-- [ ] Implement missing routes: `/weather`, `/air-quality`, `/predictions`, `/anomalies`, `/models`.
-- [ ] Unify theme detection.
-- [ ] Remove genuine dead code; reuse orphaned components where useful.
+- [x] Restore satellite page view (remove broken import).
+- [x] Fix React purity / hydration (`Date.now()` in render).
+- [x] Implement missing routes: `/weather`, `/air-quality`, `/predictions`, `/anomalies`, `/models`.
+- [x] Unify theme detection.
+- [x] Remove genuine dead code; reuse orphaned components where useful.
+- [x] `npm run typecheck`, `npm run lint`, `npm run build`, `npm audit` green.
+
+Commits: `9f69b2e`, `b7995da`, `152ee74`, `19c7360`, `1aa9e30`, `e501f8f` and the page commits.
 
 ### Phase 2 — Autonomous ingestion engine
 - [ ] Standalone scheduler entrypoint and renewable leases.
@@ -85,3 +88,34 @@ Committed incrementally; each phase records decisions, verification and pending 
   current data volume. This is a data-continuity problem, not an algorithm tweak.
 - Rainfall observations mostly carry `retrieval_timestamp` only; they must not be
   used for temporal precipitation models.
+
+## Continuation — 2026-12-02
+
+- `42050e9`: claim expired scheduler leases using a conditional update and reject
+  renewal after expiry. Concurrent SQLite lease claims and ownership are tested.
+- `eb6e30d`: reject historical archives that cannot be completely processed;
+  failed ingestion records no longer count as completed checkpoints.
+- Historical archives exceeding the configured XLS limit remain unavailable until
+  per-sheet resumable checkpoints are implemented. Previously completed archives
+  may have been only partially processed and require a non-destructive audit.
+- A Python thread cannot be stopped by cancelling its asyncio task: a job may
+  continue after lease loss. Cooperative cancellation or fencing is still needed
+  before claiming exclusive execution under failures.
+- Verification: all 42 backend tests and `python -m compileall -q backend tests`
+  passed after both changes. No external providers queried.
+
+## Further continuation — 2026-12-02
+
+- `60bc8f8`: detect heartbeat renewal errors and wait for a running thread after
+  lease loss before retrying locally. Cross-process fencing remains necessary.
+- `197131f`, `142f15a`: report unavailable freshness honestly, measure complete
+  Jev response latency, and resolve municipal station IDs from the catalog.
+  Selection is deterministic, not yet ranked by observation coverage.
+- `251f299`, `c024167`: do not describe heuristic forecast bands as calibrated
+  95% intervals in Jev; stabilize the latency regression test.
+- The forecasting API and chart still expose heuristic bands. They require an
+  explicit end-to-end uncertainty contract or calibrated validation before use.
+- `POST /api/agent/query` remains unauthenticated: do not expose it publicly
+  until user authentication, internal authorization and abuse controls are in place.
+- Verification: 48 backend tests passed; `python -m compileall -q backend tests`
+  passed. Frontend and external integrations were not checked in this continuation.
