@@ -137,6 +137,21 @@ def _renew_lease(job_id: str, owner_id: str, lease_seconds: int) -> bool:
         return updated == 1
 
 
+async def _lease_heartbeat(source_id: str, owner: str, lease_seconds: int, renew_seconds: int, lost: asyncio.Event) -> None:
+    while True:
+        await asyncio.sleep(renew_seconds)
+        try:
+            renewed = await asyncio.to_thread(_renew_lease, source_id, owner, lease_seconds)
+        except Exception:
+            logger.exception("Lease renewal failed source=%s", source_id)
+            lost.set()
+            return
+        if not renewed:
+            logger.warning("Lease lost while running source=%s", source_id)
+            lost.set()
+            return
+
+
 async def periodic_worker(
     source_id: str,
     interval_seconds: int,
@@ -168,28 +183,19 @@ async def periodic_worker(
         state.runs += 1
         lost = asyncio.Event()
 
-        async def heartbeat() -> None:
-            while True:
-                await asyncio.sleep(renew_seconds)
-                renewed = await asyncio.to_thread(_renew_lease, source_id, owner, lease_seconds)
-                if not renewed:
-                    logger.warning("Lease lost while running source=%s", source_id)
-                    lost.set()
-                    return
-
         task = asyncio.create_task(asyncio.to_thread(job))
-        beat = asyncio.create_task(heartbeat())
+        beat = asyncio.create_task(_lease_heartbeat(source_id, owner, lease_seconds, renew_seconds, lost))
         lost_wait = asyncio.create_task(lost.wait())
         try:
             done, _pending = await asyncio.wait({task, lost_wait}, return_when=asyncio.FIRST_COMPLETED)
             if lost_wait in done and not task.done():
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    logger.warning("Scheduled job cancelled after lease loss source=%s", source_id)
                 state.status = "lease_lost"
                 state.last_error = "lease ownership lost while the job was running"
+                logger.warning("Waiting for unfenced job to finish after lease loss source=%s", source_id)
+                try:
+                    await asyncio.shield(task)
+                except Exception:
+                    logger.exception("Job failed after lease loss source=%s", source_id)
                 continue
             result = await task
             state.status = "idle"
