@@ -10,6 +10,7 @@ import dataclasses
 import datetime
 import logging
 import os
+import random
 import threading
 import uuid
 from collections.abc import Callable
@@ -84,7 +85,10 @@ def _seconds_until_due(source_id: str, interval_seconds: int) -> float:
             if run.status != "failed":
                 break
             failure_streak += 1
-        wait = min(3600, 60 * (2 ** min(max(0, failure_streak - 1), 6)))
+        base_wait = min(3600, 60 * (2 ** min(max(0, failure_streak - 1), 6)))
+        # Spread retries across processes so a provider outage does not cause
+        # every DeepClimate deployment to reconnect at the same instant.
+        wait = min(3600, base_wait * random.uniform(0.8, 1.2))
     else:
         wait = interval_seconds
     elapsed = max(0.0, (now - last.finished_at).total_seconds())
