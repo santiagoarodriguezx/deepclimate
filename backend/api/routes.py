@@ -319,13 +319,28 @@ def health_check(db: Session = Depends(get_db_session)):
     repo = EnvironmentalRepository(db)
     st_count = len(repo.get_stations(active_only=True))
     freshness = FreshnessMonitor(db).get_valley_freshness_report("PM25")
+    total_pm25_stations = freshness["total_stations"]
+    online_pm25_stations = freshness["stations_online"]
+    freshness_status = (
+        "unavailable" if online_pm25_stations == 0
+        else "healthy" if total_pm25_stations > 0 and online_pm25_stations == total_pm25_stations
+        else "degraded"
+    )
+    coverage_pct = round(100 * online_pm25_stations / total_pm25_stations, 1) if total_pm25_stations else 0.0
 
     return {
-        "status": "healthy" if freshness["stations_online"] else "degraded",
+        "status": freshness_status,
+        "api_status": "healthy",
         "platform": "DeepClimate",
         "active_stations": st_count,
         "data_freshness": {
-            "stations_online": freshness["stations_online"],
+            "status": freshness_status,
+            "variable_id": "PM25",
+            "total_stations": total_pm25_stations,
+            "stations_online": online_pm25_stations,
+            "stations_offline": freshness["stations_offline"],
+            "coverage_pct": coverage_pct,
+            "status_distribution": freshness["status_distribution"],
             "average_lag_seconds": freshness["average_lag_seconds"]
         }
     }
