@@ -21,6 +21,8 @@ SIATA live observations, endpoint discovery, historical archives, Open-Meteo, NA
 
 `SIATA_HISTORICAL_ENABLED` controls the scheduled backfill. Each invocation selects a bounded number of archives and XLS sheets, verifies the downloaded archive digest, enforces compressed/uncompressed size limits, and normalizes station-local timestamps to UTC. Per-sheet checkpoints record parser version, processed sheet names, counts, pending sheets, and errors. An archive is marked completed only when all sheets were processed. A parse failure remains visible and is not counted as a successful checkpoint. Previously completed archives from older parser versions are eligible for replay and row-level deduplication.
 
+Historical station codes resolve against canonical station IDs and codes. Rows with no unique catalog match are skipped and counted by code in the checkpoint; they do not block the rest of the sheet or archive. The raw archive remains available for replay if authoritative station metadata is added later. Do not create active stations or coordinates from an unmatched historical code alone.
+
 Raw files and the SQLite database live under `data/`, which is ignored by Git. Preserve this directory and take a database backup before schema or retention operations.
 
 ## Regional connectors
