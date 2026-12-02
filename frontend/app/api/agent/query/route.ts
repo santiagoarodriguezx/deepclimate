@@ -85,7 +85,7 @@ export async function POST(request: Request): Promise<Response> {
     const response = await fetch(`${backend}/api/agent/query`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Internal-API-Key": internalKey },
-      body: Buffer.concat(chunks),
+      body: new TextDecoder().decode(Buffer.concat(chunks)),
       cache: "no-store",
       signal: AbortSignal.timeout(35000),
     });
