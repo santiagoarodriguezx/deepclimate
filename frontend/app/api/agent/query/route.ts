@@ -8,6 +8,38 @@ function matches(value: string, expected: string): boolean {
   return timingSafeEqual(digest(value), digest(expected));
 }
 
+function authenticated(request: Request): boolean {
+  const username = process.env.DEEPCLIMATE_AGENT_USERNAME;
+  const password = process.env.DEEPCLIMATE_AGENT_PASSWORD;
+  if (!username || !password) return false;
+  const expected = `Basic ${Buffer.from(`${username}:${password}`, "utf8").toString("base64")}`;
+  return matches(request.headers.get("authorization") ?? "", expected);
+}
+
+function challenge(): Response {
+  return Response.json({ detail: "Autenticación requerida." }, {
+    status: 401,
+    headers: { "WWW-Authenticate": 'Basic realm="DeepClimate Jev", charset="UTF-8"', "Cache-Control": "no-store" },
+  });
+}
+
+function allowAttempt(): boolean {
+  const now = Date.now();
+  while (attempts.length && now - attempts[0] >= 60_000) attempts.shift();
+  if (attempts.length >= 30) return false;
+  attempts.push(now);
+  return true;
+}
+
+export async function GET(request: Request): Promise<Response> {
+  if (!process.env.DEEPCLIMATE_AGENT_USERNAME || !process.env.DEEPCLIMATE_AGENT_PASSWORD) {
+    return Response.json({ detail: "El acceso al agente no está configurado." }, { status: 503 });
+  }
+  if (!allowAttempt()) return Response.json({ detail: "Límite de solicitudes alcanzado." }, { status: 429 });
+  if (!authenticated(request)) return challenge();
+  return new Response(null, { status: 303, headers: { Location: "/assistant", "Cache-Control": "no-store" } });
+}
+
 export async function POST(request: Request): Promise<Response> {
   const internalKey = process.env.DEEPCLIMATE_INTERNAL_API_KEY?.trim();
   const username = process.env.DEEPCLIMATE_AGENT_USERNAME;
@@ -22,21 +54,10 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ detail: "Origen no autorizado." }, { status: 403 });
   }
 
-  const now = Date.now();
-  while (attempts.length && now - attempts[0] >= 60_000) attempts.shift();
-  if (attempts.length >= 30) {
+  if (!allowAttempt()) {
     return Response.json({ detail: "Límite de solicitudes alcanzado." }, { status: 429, headers: { "Retry-After": "60" } });
   }
-  attempts.push(now);
-
-  const authorization = request.headers.get("authorization") ?? "";
-  const expected = `Basic ${Buffer.from(`${username}:${password}`, "utf8").toString("base64")}`;
-  if (!matches(authorization, expected)) {
-    return Response.json({ detail: "Autenticación requerida." }, {
-      status: 401,
-      headers: { "WWW-Authenticate": 'Basic realm="DeepClimate Jev", charset="UTF-8"', "Cache-Control": "no-store" },
-    });
-  }
+  if (!authenticated(request)) return challenge();
 
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
     return Response.json({ detail: "Se requiere JSON." }, { status: 415 });
