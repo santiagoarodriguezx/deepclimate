@@ -1,11 +1,11 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
 import type { EChartsOption } from "echarts";
 import type { SeriesPoint } from "@/lib/types";
 import { variableMeta } from "@/lib/types";
 import { formatValue, parseUtcDate } from "@/lib/utils";
+import { useDarkTheme } from "@/lib/hooks/use-dark-theme";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 
 const EChart = dynamic(() => import("echarts-for-react"), {
@@ -147,17 +147,4 @@ export function RegionalForecastChart({ points, variable, unit }: {
     }],
   };
   return <div className="min-h-[220px]" role="img" aria-label={`${variable} pronosticado por hora para la grilla regional`}><EChart option={option} style={{ height: 240, width: "100%" }} notMerge lazyUpdate /></div>;
-}
-
-function useDarkTheme() {
-  const [dark, setDark] = useState(false);
-  useEffect(() => {
-    const root = document.documentElement;
-    const update = () => setDark(root.dataset.theme === "dark");
-    update();
-    const observer = new MutationObserver(update);
-    observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => observer.disconnect();
-  }, []);
-  return dark;
 }

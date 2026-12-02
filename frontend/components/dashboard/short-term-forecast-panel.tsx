@@ -1,11 +1,11 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
 import type { EChartsOption } from "echarts";
 import { Activity, Clock3 } from "lucide-react";
 import type { ShortTermForecast } from "@/lib/types";
 import { formatDate, formatValue, isRecent } from "@/lib/utils";
+import { useDarkTheme } from "@/lib/hooks/use-dark-theme";
 
 const EChart = dynamic(() => import("echarts-for-react"), {
   ssr: false,
@@ -143,17 +143,4 @@ function medianOrNull(values: number[]) {
 function weightedMean(values: ReadonlyArray<readonly [number, number]>) {
   const total = values.reduce((sum, [, weight]) => sum + weight, 0);
   return total ? values.reduce((sum, [value, weight]) => sum + value * weight, 0) / total : 0;
-}
-
-function useDarkTheme() {
-  const [dark, setDark] = useState(false);
-  useEffect(() => {
-    const root = document.documentElement;
-    const update = () => setDark(root.dataset.theme !== "light");
-    update();
-    const observer = new MutationObserver(update);
-    observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => observer.disconnect();
-  }, []);
-  return dark;
 }
