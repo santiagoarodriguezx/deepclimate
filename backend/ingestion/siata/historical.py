@@ -9,14 +9,21 @@ import os
 import io
 import re
 import json
+import logging
 import hashlib
 import zipfile
 import datetime
+import time
 import xlrd
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
+from backend.agent.decision import JevDecisionEngine, persist_decision
+from backend.database.connection import get_db
+from backend.database.models import IngestionRun, SourceRun
 from backend.database.repository import EnvironmentalRepository
 from backend.ingestion.siata.client import SiataClient
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 RAW_LAKE_DIR = os.path.join(BASE_DIR, "data", "raw", "siata")
@@ -56,12 +63,15 @@ class HistoricalLakeManager:
             headers={"User-Agent": "SIATA-Intelligence/1.0 (environmental research)"},
             timeout=timeout,
         )
+        self.last_list_error: str | None = None
 
     def list_available_archives(self) -> List[str]:
         """Discovers all monthly valid zip files on SIATA IDEAM directory."""
+        self.last_list_error = None
         try:
             resp = self.client.get(f"{self.IDEAM_BASE_URL}/")
             if resp.status_code != 200:
+                self.last_list_error = f"SIATA respondió HTTP {resp.status_code} al listar archivos históricos."
                 return []
             matches = set(re.findall(r'href=["\'](DatosValidados_[^"\']+\.zip)["\']', resp.text, re.IGNORECASE))
             months = {name.lower(): index for index, name in enumerate(
@@ -73,8 +83,9 @@ class HistoricalLakeManager:
                     return (0, 0, filename)
                 return (int(match.group(2)), months.get(match.group(1).lower(), 0), filename)
             return sorted(matches, key=archive_key)
-        except Exception as e:
-            print(f"Error listing IDEAM directory: {e}")
+        except Exception as exc:
+            self.last_list_error = f"{type(exc).__name__}: {str(exc)[:300]}"
+            logger.warning("Could not list SIATA historical archives", exc_info=True)
             return []
 
     def ingest_archive(
@@ -146,6 +157,7 @@ class HistoricalLakeManager:
         # 4. Decompress and parse XLS files
         observations_to_insert = []
         processed_files_count = 0
+        parse_errors: List[Dict[str, str]] = []
 
         max_xls_files = max(1, min(int(max_xls_files), 15))
         with zipfile.ZipFile(io.BytesIO(content)) as z:
@@ -226,8 +238,9 @@ class HistoricalLakeManager:
                         })
 
                     processed_files_count += 1
-                except Exception as e:
-                    print(f"Error parsing {xls_name}: {e}")
+                except Exception as exc:
+                    logger.warning("Could not parse historical sheet file=%s archive=%s", xls_name, zip_filename, exc_info=True)
+                    parse_errors.append({"file": xls_name, "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
 
         # 5. Insert batch into database
         inserted_records = repo.bulk_insert_observations(observations_to_insert)
@@ -249,8 +262,128 @@ class HistoricalLakeManager:
             "sha256": sha256_hash,
             "xls_files_parsed": processed_files_count,
             "records_inserted": inserted_records,
+            "parse_errors": parse_errors,
             "raw_lake_path": local_zip_path
         }
 
     def close(self):
         self.client.close()
+
+
+def run_historical_backfill(
+    db: Session,
+    max_archives: int = 1,
+    max_xls_files: int = 4,
+) -> dict:
+    """Process a bounded number of unprocessed historical archives.
+
+    Each run picks up where the previous one stopped, records the archive list
+    and the inserted counts in ``source_runs`` metadata (the checkpoint), and
+    skips files already registered in ``ingestion_runs`` by URL.
+    """
+    started = datetime.datetime.utcnow()
+    timer = time.monotonic()
+    decision = JevDecisionEngine().decide_ingestion("siata_historical", enabled=True, due=True)
+    persist_decision(db, decision)
+    db.commit()
+
+    if not decision.allowed:
+        run = SourceRun(
+            source_id="siata_historical",
+            started_at=started,
+            finished_at=datetime.datetime.utcnow(),
+            status="skipped",
+            records_count=0,
+            latency_ms=int((time.monotonic() - timer) * 1000),
+            error_message=decision.reason,
+            metadata_json=json.dumps({"policy": decision.evidence}, ensure_ascii=False),
+        )
+        db.add(run)
+        db.commit()
+        return run.to_dict()
+
+    manager = HistoricalLakeManager(timeout=60.0)
+    results: list[dict] = []
+    errors: list[dict] = []
+    total_inserted = 0
+    status = "empty"
+    error_message: str | None = None
+    metadata: dict[str, Any] = {}
+    try:
+        archives = manager.list_available_archives()
+        ingested = {
+            url.rsplit("/", 1)[-1]
+            for (url,) in db.query(IngestionRun.source_url).all()
+            if url
+        }
+        pending = [name for name in archives if name not in ingested]
+        selected = pending[:max(1, int(max_archives))]
+        for name in selected:
+            try:
+                result = manager.ingest_archive(name, db, max_xls_files=max_xls_files)
+                total_inserted += int(result.get("records_inserted", 0))
+                results.append(result)
+            except Exception as exc:
+                db.rollback()
+                message = f"{type(exc).__name__}: {str(exc)[:300]}"
+                errors.append({"archive": name, "error": message})
+                logger.warning("Historical archive failed archive=%s", name, exc_info=True)
+        if errors and results:
+            status = "partial"
+        elif errors:
+            status = "failed"
+        elif results:
+            status = "success"
+        else:
+            status = "empty" if not manager.last_list_error else "failed"
+        if not archives and manager.last_list_error:
+            error_message = manager.last_list_error
+        elif errors:
+            error_message = "; ".join(item["error"] for item in errors)[:1000]
+        metadata = {
+            "archives_discovered": len(archives),
+            "archives_pending_before_run": len(pending),
+            "archives_selected": selected,
+            "archives_processed": len(results),
+            "archives_with_errors": len(errors),
+            "records_inserted": total_inserted,
+            "last_archive": selected[-1] if selected else None,
+            "next_archive": pending[len(selected)] if len(pending) > len(selected) else None,
+            "parse_errors": [error for result in results for error in result.get("parse_errors", [])][:20],
+            "checkpoint": {
+                "processed_archives_total": len(ingested) + len(results),
+                "pending_after_run": max(0, len(pending) - len(selected)),
+            },
+        }
+    finally:
+        manager.close()
+
+    run = SourceRun(
+        source_id="siata_historical",
+        started_at=started,
+        finished_at=datetime.datetime.utcnow(),
+        status=status,
+        records_count=total_inserted,
+        latency_ms=int((time.monotonic() - timer) * 1000),
+        error_message=error_message,
+        metadata_json=json.dumps(metadata, ensure_ascii=False, default=str),
+    )
+    db.add(run)
+    db.commit()
+    return run.to_dict()
+
+
+def run_scheduled_historical_job() -> dict:
+    with get_db() as db:
+        return run_historical_backfill(
+            db,
+            max_archives=_env_int("SIATA_HISTORICAL_MAX_ARCHIVES", 1),
+            max_xls_files=_env_int("SIATA_HISTORICAL_MAX_XLS_FILES", 4),
+        )
+
+
+def _env_int(name: str, fallback: int) -> int:
+    try:
+        return int(os.getenv(name, str(fallback)))
+    except ValueError:
+        return fallback

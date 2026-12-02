@@ -6,7 +6,7 @@ from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
 from backend.agent.decision import JevDecisionEngine
-from backend.database.models import RegionalDatum, SourceRun
+from backend.database.models import IngestionRun, RegionalDatum, SourceRun
 
 
 CATALOG = [
@@ -21,6 +21,19 @@ CATALOG = [
         "update_frequency": "5 min · scheduler backend",
         "latency": "Variable por feed y estación; el dashboard expone frescura observada",
         "license": "Fuente oficial; respetar términos y atribución SIATA",
+        "integration": "ingested",
+    },
+    {
+        "id": "siata_historical",
+        "name": "SIATA / IDEAM · archivos históricos validados",
+        "category": "historical_observations",
+        "url": "https://siata.gov.co/IDEAM/",
+        "variables": ["PM2.5", "PM10", "O3", "NO2", "meteorología", "lluvia"],
+        "temporal_resolution": "Mensual, con la hora de cada registro",
+        "spatial_resolution": "Estaciones SIATA del archivo validado",
+        "update_frequency": "Un archivo pendiente por ejecución · worker diario",
+        "latency": "Publicación mensual del proveedor; el checkpoint evita reprocesar archivos",
+        "license": "Fuente oficial; respetar términos y atribución SIATA / IDEAM",
         "integration": "ingested",
     },
     {
@@ -184,6 +197,11 @@ def get_source_catalog(db: Session) -> dict:
         db.query(RegionalDatum.source_id, func.max(RegionalDatum.valid_at))
         .group_by(RegionalDatum.source_id).all()
     )
+    historical_records, historical_files, historical_last = db.query(
+        func.coalesce(func.sum(IngestionRun.records_count), 0),
+        func.count(IngestionRun.id),
+        func.max(IngestionRun.downloaded_at),
+    ).filter(IngestionRun.status == "completed").one()
 
     items = []
     for item in CATALOG:
@@ -221,6 +239,14 @@ def get_source_catalog(db: Session) -> dict:
             if scan_data and not (scan_data.get("error_message") or "").strip():
                 scan_data["error_message"] = None
             result["availability_scan"] = scan_data
+            result["discovery"] = (scan_data or {}).get("metadata", {}).get("sources", [])
+        if item["id"] == "siata_historical":
+            result["records_stored"] = int(historical_records or 0)
+            result["files_processed"] = int(historical_files or 0)
+            result["latest_ingested_at"] = historical_last.isoformat() if historical_last else None
+            result["latest_valid_time"] = None
+            items.append(result)
+            continue
         result["records_stored"] = int(counts.get(item["id"], 0))
         result["latest_valid_time"] = last_values[item["id"]].isoformat() if item["id"] in last_values else None
         items.append(result)
