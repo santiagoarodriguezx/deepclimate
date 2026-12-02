@@ -1,6 +1,8 @@
 """Horizon-specific Ridge forecasts with recursive walk-forward evaluation."""
 
 import datetime
+import hashlib
+import json
 from typing import Any
 
 import numpy as np
@@ -22,6 +24,7 @@ FEATURES = [
 MIN_TRAINING_HOURS = 336
 VALIDATION_FOLDS = 3
 MAX_HORIZON_HOURS = 72
+MODEL_PIPELINE_VERSION = "2.0.0"
 
 
 def _latest_contiguous_hourly_series(time_series: list[dict[str, Any]]) -> tuple[pd.DataFrame, int]:
@@ -41,6 +44,23 @@ def _latest_contiguous_hourly_series(time_series: list[dict[str, Any]]) -> tuple
     gap_starts = df["timestamp"].diff().ne(pd.Timedelta(hours=1))
     latest_run_start = gap_starts.iloc[::-1].idxmax()
     return df.loc[latest_run_start:].reset_index(drop=True), invalid_timestamp_count
+
+
+def _fingerprint_frame(df: pd.DataFrame) -> str | None:
+    if df.empty:
+        return None
+    rows = [
+        (timestamp.isoformat(), float(value))
+        for timestamp, value in zip(df["timestamp"], df["value"], strict=True)
+    ]
+    payload = json.dumps(rows, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def series_fingerprint(time_series: list[dict[str, Any]]) -> str | None:
+    """Stable digest of the latest finite continuous hourly run used by training."""
+    frame, _invalid_timestamp_count = _latest_contiguous_hourly_series(time_series)
+    return _fingerprint_frame(frame)
 
 
 def _feature_frame(df: pd.DataFrame) -> pd.DataFrame:
@@ -276,7 +296,8 @@ class EnvironmentalForecaster:
                 "fold_validation_points": fold_sizes,
             },
             "artifact": {
-                "model_version": "2.0.0",
+                "model_version": MODEL_PIPELINE_VERSION,
+                "training_data_fingerprint": _fingerprint_frame(df),
                 "horizon_hours": horizon_hours,
                 "features": FEATURES,
                 "coefficients": full_model.coef_.tolist(),

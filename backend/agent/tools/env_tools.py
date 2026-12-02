@@ -5,15 +5,16 @@ Directly executes SQL queries and ML algorithms without overwhelming the context
 """
 
 import datetime
+import json
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
 from backend.database.repository import EnvironmentalRepository
-from backend.database.models import ModelRun, RegionalDatum, Station
+from backend.database.models import JevDecisionRecord, ModelRun, RegionalDatum, Station
 from backend.monitoring.freshness import FreshnessMonitor, INVALID_OBSERVATION_QUALITY, is_recent_observation
-from backend.agent.decision import JevDecisionEngine, persist_decision
+from backend.agent.decision import JevDecision, JevDecisionEngine, persist_decision
 from backend.ml.anomalies.temporal import TemporalAnomalyDetector
 from backend.ml.anomalies.spatial import SpatialAnomalyDetector
-from backend.ml.forecasting.predictor import EnvironmentalForecaster
+from backend.ml.forecasting.predictor import MODEL_PIPELINE_VERSION, EnvironmentalForecaster, series_fingerprint
 from backend.ml.correlations.engine import CorrelationEngine
 from backend.ml.clustering.station_clusters import StationClusterEngine
 from backend.services.clustering import build_station_features
@@ -276,8 +277,33 @@ class EnvironmentalToolKit:
             station.id, variable_id, end - datetime.timedelta(days=60), end,
             aggregation="hour", exclude_quality_status=list(INVALID_OBSERVATION_QUALITY),
         )
-        result = self.forecaster.train(series, horizon_hours=horizon_hours)
         subject = f"{station.id}:{variable_id}:{horizon_hours}h"
+        eligibility = self.forecaster.diagnose_training(series, horizon_hours)
+        fingerprint = series_fingerprint(series) if eligibility.get("status") == "training_pending" else None
+        previous_decision = self.db.query(JevDecisionRecord).filter(
+            JevDecisionRecord.action == "promote_model",
+            JevDecisionRecord.subject == subject,
+        ).order_by(JevDecisionRecord.created_at.desc(), JevDecisionRecord.id.desc()).first() if fingerprint else None
+        if previous_decision and previous_decision.metadata_json:
+            previous_evidence = json.loads(previous_decision.metadata_json)
+            if (
+                previous_evidence.get("training_data_fingerprint") == fingerprint
+                and previous_evidence.get("model_pipeline_version") == MODEL_PIPELINE_VERSION
+            ):
+                return {
+                    **eligibility,
+                    "status": "skipped_unchanged_data",
+                    "reason": "La serie horaria y el pipeline son iguales a la última evaluación registrada.",
+                    "station_id": station.id,
+                    "variable_id": variable_id,
+                    "horizon_hours": horizon_hours,
+                    "previously_promoted": previous_decision.allowed,
+                    "previous_evaluation_status": previous_evidence.get("evaluation_status"),
+                }
+
+        result = eligibility if eligibility.get("status") != "training_pending" else self.forecaster.train(
+            series, horizon_hours=horizon_hours,
+        )
         if result["status"] != "trained":
             decision = JevDecisionEngine().decide_model_candidate(
                 subject, dataset_ready=False, mae=None, baseline_mae=None,
@@ -291,6 +317,9 @@ class EnvironmentalToolKit:
                 "last_valid_observation": result.get("last_valid_observation"),
                 "invalid_timestamp_count": result.get("invalid_timestamp_count", 0),
                 "next_evaluation": result.get("next_evaluation"),
+                "training_data_fingerprint": fingerprint,
+                "model_pipeline_version": MODEL_PIPELINE_VERSION,
+                "evaluation_status": result.get("status"),
             })
             decision.reason = result.get("reason") or "La serie no cumple los requisitos temporales de evaluación."
             persist_decision(self.db, decision)
@@ -323,6 +352,9 @@ class EnvironmentalToolKit:
             "validation_folds": result.get("validation_folds", 0),
             "persistence_mae": metrics.get("persistence_mae"),
             "seasonal_naive_mae": metrics.get("seasonal_naive_mae"),
+            "training_data_fingerprint": fingerprint,
+            "model_pipeline_version": MODEL_PIPELINE_VERSION,
+            "evaluation_status": "promoted" if decision.allowed else "rejected",
         })
         persist_decision(self.db, decision)
         if not decision.allowed:
