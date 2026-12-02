@@ -71,12 +71,16 @@ export type Freshness = {
 export type ModelRun = {
   id: number;
   model_name: string;
+  model_version?: string | null;
   station_id: string;
   variable_id: string;
   horizon_hours: number | null;
   trained_at: string;
   training_points: number;
   validation_points: number;
+  training_window_hours?: number | null;
+  features?: string[];
+  validation_method?: string | null;
   train_start: string;
   train_end: string;
   metrics: Record<string, number | number[] | null>;

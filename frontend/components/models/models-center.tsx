@@ -47,13 +47,14 @@ export function ModelsCenter() {
     <Card>
       <CardHeader><div><p className="eyebrow">REGISTRO DE MODELOS</p><h2 className="mt-1.5 text-base font-medium">Modelos con validación temporal</h2></div><Badge>{data.models.length}</Badge></CardHeader>
       <CardContent className="pt-4">
-        {data.models.length ? <div className="overflow-x-auto"><table className="data-table min-w-[820px]">
-          <thead><tr><th>Modelo</th><th>Estación</th><th>Variable</th><th>Horizonte</th><th>Entrenamiento</th><th>Puntos</th><th>Métricas</th><th>Entrenado</th></tr></thead>
+        {data.models.length ? <div className="overflow-x-auto" role="region" aria-label="Registro de modelos" tabIndex={0}><table className="data-table min-w-[1020px]">
+          <thead><tr><th>Modelo</th><th>Estación</th><th>Variable</th><th>Horizonte</th><th>Ventana y features</th><th>Entrenamiento</th><th>Puntos</th><th>Métricas</th><th>Entrenado</th></tr></thead>
           <tbody>{data.models.map((model) => <tr key={model.id}>
-            <td className="font-medium">{model.model_name}</td>
+            <td><p className="font-medium">{model.model_name}</p><p className="mt-1 text-[9px] text-[var(--muted)]">{model.model_version ? `v${model.model_version}` : "versión heredada"} · {model.validation_method ?? "sin método registrado"}</p></td>
             <td><Link className="hover:underline" href={`/stations/${encodeURIComponent(model.station_id)}`}>{stationName.get(model.station_id) ?? model.station_id}</Link></td>
             <td>{variableMeta(model.variable_id).label}</td>
             <td>{model.horizon_hours == null ? "Sin validar" : `${model.horizon_hours} h${model.horizon_hours >= 48 ? " · experimental" : ""}`}</td>
+            <td className="max-w-64 text-[9px] leading-4 text-[var(--muted)]">{model.training_window_hours ? `${model.training_window_hours.toLocaleString("es-CO")} h · ` : ""}{model.features?.length ? model.features.join(", ") : "Features no registradas"}</td>
             <td className="text-[10px] text-[var(--muted)]">{formatDate(model.train_start)} → {formatDate(model.train_end)}</td>
             <td className="text-[10px]">{model.training_points} / {model.validation_points}</td>
             <td className="text-[10px]">{formatMetrics(model)}</td>
