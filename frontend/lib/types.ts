@@ -221,6 +221,13 @@ export type AgentAnswer = {
     tool_calls_executed: number;
     execution_time_ms: number;
   };
+  steps?: Array<{
+    step: number;
+    tool: string;
+    status: string;
+    latency_ms: number;
+    error_code?: string;
+  }>;
   ai_provider?: string;
   ai_model?: string | null;
 };
