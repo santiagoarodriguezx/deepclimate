@@ -107,7 +107,7 @@ El estado actual no ofrece todavía una fuente de imágenes IDEAM georreferencia
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+uv sync --locked
 Copy-Item .env.example .env
 Copy-Item frontend/.env.local.example frontend/.env.local
 ```
@@ -126,7 +126,33 @@ npm ci
 npm run dev
 ```
 
-Abre `http://127.0.0.1:3000`; FastAPI sirve `/docs` en `http://127.0.0.1:8000/docs`. La aplicación crea las tablas nuevas al iniciar. SIATA y los conectores externos se ejecutan de forma independiente; si una fuente falla, sus errores y reintentos no detienen las demás.
+Abre `http://127.0.0.1:3000`; FastAPI sirve `/docs` en `http://127.0.0.1:8000/docs`. En desarrollo, el backend crea tablas nuevas al iniciar. Para producción, configura `DEEPCLIMATE_AUTO_CREATE_SCHEMA=false` y aplica las migraciones antes de iniciar los servicios. SIATA y los conectores externos se ejecutan de forma independiente; si una fuente falla, sus errores y reintentos no detienen las demás.
+
+## Migraciones y backups SQLite
+
+Para una base vacía:
+
+```powershell
+uv run alembic upgrade head
+```
+
+La migración inicial se niega a actuar sobre una base que ya contiene tablas. Para incorporar una base existente, primero crea un backup consistente y verifica su integridad:
+
+```powershell
+uv run python -m backend.database.backup create
+uv run python -m backend.database.backup verify data/backups/<archivo>.db
+```
+
+Compara su esquema completo con `migrations/versions/` antes de marcarla como administrada por Alembic. Solo después de esa comparación, y manteniendo el backup, se puede ejecutar `uv run alembic stamp head`. Nunca ejecutes `stamp` solo para evitar el error de migración.
+
+Restaura siempre a un archivo nuevo:
+
+```powershell
+uv run python -m backend.database.backup restore data/backups/<archivo>.db --destination data/restore/siata_intelligence.db
+uv run python -m backend.database.backup verify data/restore/siata_intelligence.db
+```
+
+El comando de restauración se niega a sobrescribir un destino existente. El backup en línea admite SQLite; otros motores requieren su herramienta nativa de respaldo.
 
 ## Configuración
 
