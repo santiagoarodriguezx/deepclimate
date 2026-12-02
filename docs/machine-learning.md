@@ -17,6 +17,8 @@ flowchart TD
 
 Each configured horizon (24, 48, 72 hours) is trained and stored separately. A 72-hour model is never sliced to stand in for a validated 24-hour model. 48- and 72-hour results remain experimental. The inference API returns point forecasts only: no prediction intervals are emitted because there is no calibrated uncertainty method.
 
+The scheduled evaluator fingerprints the latest continuous hourly dataset and pipeline version. When both are unchanged from the last evaluation decision, it skips refitting; a new data fingerprint or pipeline version is required before another candidate fit. This avoids repeating identical work while preserving six-hour screening for arriving data.
+
 The separate short-term nowcast is a recent trend extrapolation for the available station history. Its quality score is a heuristic, not a probability; its lower/upper interval is unavailable. It is shown separately from the validated-horizon registry.
 
 ## Eligibility and access
