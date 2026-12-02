@@ -358,6 +358,7 @@ class EnvironmentalToolKit:
         days: int = 14
     ) -> Dict[str, Any]:
         """Finds Pearson and Spearman correlation between two variables (e.g. rain vs PM2.5)."""
+        days = min(90, max(1, int(days)))
         now = datetime.datetime.utcnow()
         start = now - datetime.timedelta(days=days)
         unreliable = list(INVALID_OBSERVATION_QUALITY)
