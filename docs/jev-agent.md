@@ -27,6 +27,8 @@ sequenceDiagram
 
 The planner handles source catalog state, worker leases/runs, model registry metrics, station cluster summaries, source freshness by variable, training eligibility, station and regional forecasts, event/anomaly summaries, and descriptive correlations. Its tool dispatch is an explicit allowlist; new tools must be added deliberately. Read-only tool limits bound station history requests. Ingestion and model-promotion decisions are made by `JevDecisionEngine` and persisted as audit records. A configured language model is not itself the policy authority.
 
+Each executed tool records its name, bounded planned arguments, success/error class and measured latency in the response trace. Backend logs carry the request ID. Tool exceptions are logged internally with their stack trace but return a generic message and exception class to the synthesis context, so SQL and provider error text is not forwarded to a remote explainer.
+
 Ingestion outcomes are explicit: `allow` authorizes a due source, `retry` authorizes a due source after a failed or partial run, `defer` records that it is not due, `skip` records a disabled source, and `quarantine` rejects an unregistered source ID. Each decision records the policy version and input evidence. The resulting `source_runs.metadata.policy.decision_id` links the durable run result back to its decision; the run status and error remain the execution result. The policy reads the same `*_ENABLED` environment flags used by the scheduler, so manual entry points also fail closed when a source is disabled.
 
 ## Provider behavior
