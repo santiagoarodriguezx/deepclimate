@@ -25,7 +25,7 @@ sequenceDiagram
   Proxy-->>User: JSON response
 ```
 
-The planner handles source freshness, training eligibility, station and regional forecasts, event/anomaly summaries, and descriptive correlations. Read-only tool limits bound station history requests. Ingestion and model-promotion decisions are made by `JevDecisionEngine` and persisted as audit records. A configured language model is not itself the policy authority.
+The planner handles source catalog state, worker leases/runs, model registry metrics, station cluster summaries, source freshness by variable, training eligibility, station and regional forecasts, event/anomaly summaries, and descriptive correlations. Its tool dispatch is an explicit allowlist; new tools must be added deliberately. Read-only tool limits bound station history requests. Ingestion and model-promotion decisions are made by `JevDecisionEngine` and persisted as audit records. A configured language model is not itself the policy authority.
 
 ## Provider behavior
 
