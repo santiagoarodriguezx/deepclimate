@@ -46,7 +46,7 @@ REGLAS ESTRICTAS:
         Executes multi-step reasoning loop:
         Query -> Plan -> Tool Execution -> Result Processing -> Evidence Synthesis
         """
-        start_time = time.time()
+        start_time = time.monotonic()
         tool_execution_log = []
         collected_evidence = {
             "stations_consulted": set(),
@@ -69,7 +69,7 @@ REGLAS ESTRICTAS:
             # Guard limits
             if step_count >= self.MAX_STEPS or tool_call_count >= self.MAX_TOOL_CALLS:
                 break
-            if (time.time() - start_time) > self.MAX_EXECUTION_TIME_SECONDS:
+            if (time.monotonic() - start_time) > self.MAX_EXECUTION_TIME_SECONDS:
                 break
 
             tool_name = step["tool"]
@@ -92,7 +92,6 @@ REGLAS ESTRICTAS:
             self._harvest_evidence(tool_name, result, collected_evidence)
 
         # Synthesize final natural language answer based strictly on evidence
-        execution_latency_ms = int((time.time() - start_time) * 1000)
         answer = self._synthesize_answer(user_query, tool_results, collected_evidence)
         ai_provider, ai_model = "local_evidence_summary", None
         if self.assistant:
@@ -112,10 +111,10 @@ REGLAS ESTRICTAS:
             "stations": sorted(list(collected_evidence["stations_consulted"])),
             "variables": sorted(list(collected_evidence["variables"])),
             "ml_models_applied": sorted(list(collected_evidence["ml_models"])),
-            "data_freshness": collected_evidence["freshness_notes"][0] if collected_evidence["freshness_notes"] else "Verificada",
+            "data_freshness": collected_evidence["freshness_notes"][0] if collected_evidence["freshness_notes"] else "No verificada",
             "active_anomalies_count": len(collected_evidence["anomalies_found"]),
             "tool_calls_executed": len(tool_execution_log),
-            "execution_time_ms": execution_latency_ms
+            "execution_time_ms": int((time.monotonic() - start_time) * 1000)
         }
 
         return {
