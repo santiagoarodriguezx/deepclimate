@@ -9,6 +9,7 @@ import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from backend.database.connection import init_db
 from backend.logging_config import configure_logging
 from backend.api.routes import router
@@ -55,6 +56,8 @@ app = FastAPI(
     version="2.1.0",
     lifespan=lifespan
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
 # CORS configuration for Frontend
 app.add_middleware(
