@@ -132,5 +132,15 @@ Commits: `9f69b2e`, `b7995da`, `152ee74`, `19c7360`, `1aa9e30`, `e501f8f` and th
   proxy-level rate limiting are required outside loopback; in-process limits do
   not coordinate instances. The new access flow has not been validated.
 - No tests were added or executed in this continuation, as requested. The
-  broader implementation, including per-sheet historical checkpoints, fencing,
+  broader implementation, including fencing,
   calibrated uncertainty, migrations and deployment readiness, remains open.
+
+## Continuation — 2026-12-02
+
+- `9fcd8fc`: SIATA historical backfill resumes from persisted per-sheet
+  checkpoints, caps sheets per invocation, records incomplete parse errors, and
+  only marks an archive completed after every XLS sheet was processed.
+- The parser version advances to `2.0.0`; prior completed archives are replayed
+  and deduplicated using the observation uniqueness key, avoiding trusting older
+  archive-level completion records that did not prove full processing.
+- No tests were added or run, per user instruction.
