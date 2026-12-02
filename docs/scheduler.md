@@ -21,7 +21,7 @@ sequenceDiagram
   end
 ```
 
-The persistent lease is claimed with a conditional update/insert and renewed only while the owner has a live lease. The API status route reports configured workers, due interval, active lease owner/deadline, latest source run, and process-local worker state. A failed run uses bounded exponential retry delay; peer jobs remain independent. `GET /api/scheduler/status` is the operator view.
+The persistent lease is claimed with a conditional update/insert and renewed only while the owner has a live lease. The API status route reports configured workers, due interval, active lease owner/deadline, latest source run, and process-local worker state. Failed and partial runs use bounded exponential retry delay, capped at one hour with ±20% jitter; peer jobs remain independent. Returned failed/partial results update worker failure count and last error as well as the durable source-run history. `GET /api/scheduler/status` is the operator view.
 
 ## Failure and recovery limits
 
@@ -29,6 +29,7 @@ The persistent lease is claimed with a conditional update/insert and renewed onl
 - A Python thread running a connector cannot be safely killed by cancelling the awaiting asyncio task. The worker waits for that thread to finish before retrying locally.
 - Side effects are not fenced by a database generation token. If a process is paused long enough to lose a lease while its thread continues, another process could claim the lease. Keep the scheduler count at one with SQLite and do not claim exactly-once execution.
 - A process crash can leave a lease until its short expiry window. Run status is durable in `source_runs`; process-local heartbeat state is not.
+- Retry jitter and leases prevent synchronized/redundant runs within this scheduler design, but there is no cross-process provider-wide rate-limit token bucket. Keep a single scheduler with SQLite and observe provider limits before increasing concurrency.
 - Inspect source errors and last success before manually replaying an ingestion job. The backfill checkpoints and uniqueness constraint make normal replay resumable/idempotent, but operators should still preserve the database and raw archive.
 
 Intervals and job enable flags are listed in [README configuration](../README.md#configuración). A worker can be disabled with its corresponding `*_ENABLED=false` setting.
