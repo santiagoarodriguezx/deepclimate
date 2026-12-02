@@ -30,6 +30,7 @@ The persistent lease is claimed with a conditional update/insert and renewed onl
 - Side effects are not fenced by a database generation token. If a process is paused long enough to lose a lease while its thread continues, another process could claim the lease. Keep the scheduler count at one with SQLite and do not claim exactly-once execution.
 - A process crash can leave a lease until its short expiry window. Run status is durable in `source_runs`; process-local heartbeat state is not.
 - Retry jitter and leases prevent synchronized/redundant runs within this scheduler design, but there is no cross-process provider-wide rate-limit token bucket. Keep a single scheduler with SQLite and observe provider limits before increasing concurrency.
+- Connectors apply a small in-process minimum spacing per provider host and honor numeric or HTTP-date `Retry-After` headers for transient responses. This pacing is best effort across API/scheduler processes and does not replace a provider-wide quota service.
 - Inspect source errors and last success before manually replaying an ingestion job. The backfill checkpoints and uniqueness constraint make normal replay resumable/idempotent, but operators should still preserve the database and raw archive.
 
 Intervals and job enable flags are listed in [README configuration](../README.md#configuración). A worker can be disabled with its corresponding `*_ENABLED=false` setting.
