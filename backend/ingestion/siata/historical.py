@@ -34,6 +34,7 @@ class HistoricalLakeManager:
     IDEAM_BASE_URL = "https://siata.gov.co/IDEAM"
     MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
     MAX_XLS_BYTES = 64 * 1024 * 1024
+    PARSER_VERSION = "2.0.0"
 
     VARIABLE_MAP = {
         "PM2.5": "PM25",
@@ -134,13 +135,34 @@ class HistoricalLakeManager:
         sha256_hash = hashlib.sha256(content).hexdigest()
         file_size = len(content)
 
-        # Check if already processed
-        if repo.is_file_processed(source_url, sha256_hash):
+        # A parser-versioned completion record guarantees every sheet was seen.
+        completed = db.query(IngestionRun).filter(
+            IngestionRun.source_url == source_url,
+            IngestionRun.sha256 == sha256_hash,
+            IngestionRun.status == "completed",
+            IngestionRun.parser_version == self.PARSER_VERSION,
+        ).first()
+        if completed:
             return {
                 "status": "already_processed",
                 "zip_filename": zip_filename,
                 "sha256": sha256_hash
             }
+
+        checkpoint = db.query(IngestionRun).filter(
+            IngestionRun.source_url == source_url,
+            IngestionRun.sha256 == sha256_hash,
+            IngestionRun.parser_version == self.PARSER_VERSION,
+        ).order_by(IngestionRun.id.desc()).first()
+        checkpoint_data = {}
+        if checkpoint and checkpoint.error_message:
+            try:
+                checkpoint_data = json.loads(checkpoint.error_message)
+            except json.JSONDecodeError:
+                logger.warning("Ignoring invalid historical checkpoint archive=%s", zip_filename)
+        saved_files = checkpoint_data.get("processed_files", [])
+        processed_files = {name for name in saved_files if isinstance(name, str)} if isinstance(saved_files, list) else set()
+        total_inserted = int(checkpoint.records_count or 0) if checkpoint else 0
 
         # 3. Save raw metadata
         meta = {
@@ -148,14 +170,13 @@ class HistoricalLakeManager:
             "downloaded_at": datetime.datetime.utcnow().isoformat(),
             "sha256": sha256_hash,
             "file_size": file_size,
-            "parser_version": "1.0.0",
+            "parser_version": self.PARSER_VERSION,
             "schema_version": "1.0.0"
         }
         with open(meta_path, "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=2)
 
         # 4. Decompress and parse XLS files
-        observations_to_insert = []
         processed_files_count = 0
         parse_errors: List[Dict[str, str]] = []
 
@@ -164,27 +185,25 @@ class HistoricalLakeManager:
             files = [info for info in z.infolist() if info.filename.lower().endswith(".xls")]
             if not files:
                 raise ValueError("El archivo histórico no contiene hojas XLS.")
-            if len(files) > max_xls_files:
-                raise ValueError(
-                    f"El archivo contiene {len(files)} hojas XLS y excede el límite de {max_xls_files}; "
-                    "se requiere procesamiento reanudable por hoja."
-                )
-            unpacked = 0
+            total_unpacked = sum(info.file_size for info in files)
+            if total_unpacked > self.MAX_ARCHIVE_BYTES:
+                raise ValueError("El tamaño descomprimido de las hojas excede el límite permitido.")
             for info in files:
                 xls_name = info.filename
-                unpacked += info.file_size
-                if info.file_size > self.MAX_XLS_BYTES or unpacked > self.MAX_ARCHIVE_BYTES:
+                if xls_name in processed_files:
+                    continue
+                if processed_files_count >= max_xls_files:
+                    break
+                if info.file_size > self.MAX_XLS_BYTES:
                     raise ValueError(f"La hoja histórica {xls_name} supera el límite permitido.")
                 raw_xls = z.read(xls_name)
                 try:
                     wb = xlrd.open_workbook(file_contents=raw_xls)
                     sheet = wb.sheet_by_index(0)
-                    if sheet.nrows < 2:
-                        continue
-
                     # Header mapping
                     headers = [str(sheet.cell_value(0, c)).strip() for c in range(sheet.ncols)]
                     header_idx = {h: i for i, h in enumerate(headers)}
+                    observations_to_insert = []
 
                     for r in range(1, sheet.nrows):
                         st_code = str(sheet.cell_value(r, header_idx.get("NombreEstacion", 0))).strip()
@@ -242,34 +261,67 @@ class HistoricalLakeManager:
                             "source": f"ideam_historical:{zip_filename}"
                         })
 
+                    inserted = repo.bulk_insert_observations(observations_to_insert)
+                    total_inserted += inserted
+                    processed_files.add(xls_name)
                     processed_files_count += 1
+                    payload = {
+                        "processed_files": sorted(processed_files),
+                        "total_files": len(files),
+                        "pending_files": [item.filename for item in files if item.filename not in processed_files],
+                    }
+                    if checkpoint is None:
+                        checkpoint = IngestionRun(
+                            source_url=source_url,
+                            sha256=sha256_hash,
+                            file_size=file_size,
+                            records_count=total_inserted,
+                            parser_version=self.PARSER_VERSION,
+                            schema_version="1.0.0",
+                            status="partial",
+                            error_message=json.dumps(payload, ensure_ascii=False),
+                        )
+                        db.add(checkpoint)
+                    else:
+                        checkpoint.records_count = total_inserted
+                        checkpoint.status = "partial"
+                        checkpoint.error_message = json.dumps(payload, ensure_ascii=False)
+                    db.commit()
                 except Exception as exc:
+                    db.rollback()
                     logger.warning("Could not parse historical sheet file=%s archive=%s", xls_name, zip_filename, exc_info=True)
                     parse_errors.append({"file": xls_name, "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
+                    break
 
+        pending_files = [info.filename for info in files if info.filename not in processed_files]
         if parse_errors:
-            raise ValueError(f"No se pudieron procesar {len(parse_errors)} hojas históricas: {parse_errors[0]['file']}")
+            if checkpoint:
+                checkpoint.error_message = json.dumps({
+                    "processed_files": sorted(processed_files),
+                    "total_files": len(files),
+                    "pending_files": pending_files,
+                    "last_error": parse_errors[0],
+                }, ensure_ascii=False)
+                db.commit()
+            raise ValueError(f"No se pudo procesar la hoja histórica {parse_errors[0]['file']}.")
 
-        # 5. Insert batch into database
-        inserted_records = repo.bulk_insert_observations(observations_to_insert)
-
-        # 6. Record ingestion provenance run
-        repo.record_ingestion_run({
-            "source_url": source_url,
-            "sha256": sha256_hash,
-            "file_size": file_size,
-            "records_count": inserted_records,
-            "parser_version": "1.0.0",
-            "schema_version": "1.0.0",
-            "status": "completed"
-        })
+        if not pending_files and checkpoint:
+            checkpoint.status = "completed"
+            checkpoint.records_count = total_inserted
+            checkpoint.error_message = json.dumps({
+                "processed_files": sorted(processed_files),
+                "total_files": len(files),
+                "pending_files": [],
+            }, ensure_ascii=False)
+            db.commit()
 
         return {
-            "status": "completed",
+            "status": "completed" if not pending_files else "partial",
             "zip_filename": zip_filename,
             "sha256": sha256_hash,
             "xls_files_parsed": processed_files_count,
-            "records_inserted": inserted_records,
+            "records_inserted": total_inserted,
+            "pending_files": pending_files,
             "parse_errors": parse_errors,
             "raw_lake_path": local_zip_path
         }
@@ -321,7 +373,10 @@ def run_historical_backfill(
         archives = manager.list_available_archives()
         ingested = {
             url.rsplit("/", 1)[-1]
-            for (url,) in db.query(IngestionRun.source_url).filter(IngestionRun.status == "completed").all()
+            for (url,) in db.query(IngestionRun.source_url).filter(
+                IngestionRun.status == "completed",
+                IngestionRun.parser_version == HistoricalLakeManager.PARSER_VERSION,
+            ).all()
             if url
         }
         pending = [name for name in archives if name not in ingested]
@@ -336,7 +391,9 @@ def run_historical_backfill(
                 message = f"{type(exc).__name__}: {str(exc)[:300]}"
                 errors.append({"archive": name, "error": message})
                 logger.warning("Historical archive failed archive=%s", name, exc_info=True)
-        if errors and results:
+        if any(result.get("status") == "partial" for result in results):
+            status = "partial"
+        elif errors and results:
             status = "partial"
         elif errors:
             status = "failed"
@@ -344,6 +401,7 @@ def run_historical_backfill(
             status = "success"
         else:
             status = "empty" if not manager.last_list_error else "failed"
+        completed_archives = sum(result.get("status") == "completed" for result in results)
         if not archives and manager.last_list_error:
             error_message = manager.last_list_error
         elif errors:
@@ -352,15 +410,16 @@ def run_historical_backfill(
             "archives_discovered": len(archives),
             "archives_pending_before_run": len(pending),
             "archives_selected": selected,
-            "archives_processed": len(results),
+            "archives_processed": completed_archives,
+            "archives_in_progress": sum(result.get("status") == "partial" for result in results),
             "archives_with_errors": len(errors),
             "records_inserted": total_inserted,
             "last_archive": selected[-1] if selected else None,
-            "next_archive": pending[len(selected)] if len(pending) > len(selected) else None,
+            "next_archive": pending[completed_archives] if completed_archives < len(pending) else None,
             "parse_errors": [error for result in results for error in result.get("parse_errors", [])][:20],
             "checkpoint": {
-                "processed_archives_total": len(ingested) + len(results),
-                "pending_after_run": max(0, len(pending) - len(selected)),
+                "processed_archives_total": len(ingested) + completed_archives,
+                "pending_after_run": max(0, len(pending) - completed_archives),
             },
         }
     finally:
