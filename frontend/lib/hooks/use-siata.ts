@@ -2,8 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import {
-  getDashboard, getEvents, getFreshness, getGibsLayers, getHealth, getJevDecisions, getLatest,
-  getRegionalForecast, getRegionalHistory, getSeries, getSources, getStations,
+  getAnomalies, getAutomaticForecasts, getClusters, getDashboard, getEvents, getFreshness, getGibsLayers, getHealth,
+  getJevDecisions, getLatest, getRegionalForecast, getRegionalHistory, getRuns, getSeries, getSources, getStations,
+  getTemporalAnomalies,
 } from "@/lib/api";
 
 export function useDashboard() {
@@ -53,4 +54,39 @@ export function useRegionalHistory(variable: string, days = 7) {
 }
 export function useTimeSeries(station: string, variable: string, days: number) {
   return useQuery({ queryKey: ["series", station, variable, days], queryFn: () => getSeries(station, variable, days), enabled: Boolean(station && variable), staleTime: 30_000 });
+}
+export function useAutomaticForecasts(variable = "PM25", station?: string) {
+  return useQuery({
+    queryKey: ["automatic-forecasts", variable, station ?? "all"],
+    queryFn: () => getAutomaticForecasts(station, variable),
+    staleTime: 60_000,
+    refetchInterval: 120_000,
+  });
+}
+export function useSpatialAnomalies(variable: string) {
+  return useQuery({
+    queryKey: ["spatial-anomalies", variable],
+    queryFn: () => getAnomalies(variable),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+}
+export function useTemporalAnomalies(station: string, variable: string) {
+  return useQuery({
+    queryKey: ["temporal-anomalies", station, variable],
+    queryFn: () => getTemporalAnomalies(station, variable),
+    enabled: Boolean(station),
+    staleTime: 30_000,
+  });
+}
+export function useClusters() {
+  return useQuery({ queryKey: ["clusters"], queryFn: getClusters, staleTime: 60_000 });
+}
+export function useModelRuns(station: string, variable: string) {
+  return useQuery({
+    queryKey: ["model-runs", station, variable],
+    queryFn: () => getRuns(station, variable),
+    enabled: Boolean(station),
+    staleTime: 60_000,
+  });
 }

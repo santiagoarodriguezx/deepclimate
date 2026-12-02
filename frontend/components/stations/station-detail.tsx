@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, CalendarClock, Clock3, Gauge, MapPin, Wind, type LucideIcon } from "lucide-react";
-import { api, getAnomalies, getAutomaticForecasts, getLatest, getRuns, getSeries } from "@/lib/api";
+import { api, getAutomaticForecasts, getLatest, getRuns, getSeries, getTemporalAnomalies } from "@/lib/api";
 import type { ForecastRun, ModelRun, Station } from "@/lib/types";
 import { VARIABLES, variableMeta } from "@/lib/types";
 import { formatDate, formatValue, isRecent } from "@/lib/utils";
@@ -21,7 +21,7 @@ export function StationDetail({ stationId }: { stationId: string }) {
   const stationQuery = useQuery({ queryKey: ["station", stationId], queryFn: () => api<Station>(`/api/stations/${encodeURIComponent(stationId)}`) });
   const latestQuery = useQuery({ queryKey: ["latest", variable], queryFn: () => getLatest(variable), staleTime: 30_000 });
   const seriesQuery = useQuery({ queryKey: ["series", stationId, variable, days], queryFn: () => getSeries(stationId, variable, days), enabled: Boolean(stationId) });
-  const anomalyQuery = useQuery({ queryKey: ["anomalies", stationId, variable], queryFn: () => getAnomalies(variable, stationId), enabled: variable === "PM25" });
+  const anomalyQuery = useQuery({ queryKey: ["anomalies", stationId, variable], queryFn: () => getTemporalAnomalies(stationId, variable), enabled: variable === "PM25" });
   const runsQuery = useQuery({ queryKey: ["models", stationId, "PM25"], queryFn: () => getRuns(stationId, "PM25", 5), enabled: variable === "PM25" });
   const reading = latestQuery.data?.find((item) => item.station_id === stationId);
   const recent = reading && isRecent(reading.observed_at) && reading.quality_status === "good";

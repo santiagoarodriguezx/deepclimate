@@ -305,6 +305,8 @@ export type RegionalHistory = {
   source_name?: string;
   variable_id?: string;
   unit?: string;
+  spatial_resolution?: string;
+  temporal_resolution?: string;
   latest_fetch_at?: string;
   series: Array<{ timestamp: string; value: number; count?: number }>;
 };
@@ -348,3 +350,73 @@ export const VARIABLES = [
 export const variableMeta = (id: string) => VARIABLES.find((item) => item.id === id) ?? {
   id, label: id, unit: "", category: "other",
 };
+
+export type SpatialAnomaly = {
+  station_id: string;
+  station_name: string;
+  municipality: string;
+  value: number;
+  neighbor_mean: number;
+  neighbor_std: number;
+  local_deviation_score: number;
+  difference: number;
+  direction: "higher_than_neighbors" | "lower_than_neighbors";
+  neighbor_count: number;
+  closest_neighbors: Array<{ station_id: string; station_name: string; distance_km: number; value: number }>;
+};
+
+export type SpatialAnomaliesResponse = {
+  variable_id: string;
+  stations_evaluated: number;
+  status: "available" | "insufficient_data";
+  spatial_anomalies_count: number;
+  anomalies: SpatialAnomaly[];
+};
+
+export type TemporalAnomaly = {
+  timestamp: string;
+  value: number;
+  expected_range: [number, number];
+  score: number;
+  method: string;
+  direction: "high" | "low";
+};
+
+export type TemporalAnomaliesResponse = {
+  station_id: string;
+  variable_id: string;
+  period_days: number;
+  points_evaluated: number;
+  status: "available" | "insufficient_data" | "station_not_found";
+  anomalies_detected_count: number;
+  anomalies: TemporalAnomaly[];
+};
+
+export type ClusterStation = {
+  station_id: string;
+  station_name: string;
+  municipality: string;
+  pm25: number;
+};
+
+export type ClusterGroup = {
+  cluster_id: number;
+  label: string;
+  description: string;
+  station_count: number;
+  avg_pm25: number;
+  stations: ClusterStation[];
+};
+
+export type ClustersResponse = {
+  status: "available" | "insufficient_data";
+  n_clusters: number;
+  clusters: ClusterGroup[];
+};
+
+export type AutomaticForecasts = {
+  count: number;
+  generated_at: string | null;
+  forecasts: ForecastRun[];
+};
+

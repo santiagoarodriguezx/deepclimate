@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type {
-  AgentAnswer, EnvironmentalEvent, Freshness, GibsLayers, Health, JevDecision,
-  DashboardSnapshot, ForecastRun, ModelRun, Observation, RegionalForecast, RegionalHistory, SourceCatalog, Station, TimeSeries,
+  AgentAnswer, AutomaticForecasts, ClustersResponse, EnvironmentalEvent, Freshness, GibsLayers, Health, JevDecision,
+  DashboardSnapshot, ModelRun, Observation, RegionalForecast, RegionalHistory, SourceCatalog, SpatialAnomaliesResponse, Station,
+  TemporalAnomaliesResponse, TimeSeries,
 } from "@/lib/types";
 
 const stationSchema = z.object({
@@ -53,15 +54,18 @@ export const getRegionalHistory = (variable: string, days = 7) =>
 export const getRuns = (station: string, variable: string, limit = 20) =>
   api<ModelRun[]>(`/api/ml/models?station_id=${encodeURIComponent(station)}&variable_id=${encodeURIComponent(variable)}&limit=${limit}`);
 export const getAutomaticForecasts = (station?: string, variable = "PM25") =>
-  api<{ count: number; generated_at: string | null; forecasts: ForecastRun[] }>(
+  api<AutomaticForecasts>(
     `/api/ml/forecasts?variable_id=${encodeURIComponent(variable)}${station ? `&station_id=${encodeURIComponent(station)}` : ""}`,
   );
-export const getAnomalies = (variable: string, station?: string) => api<{
-  status?: string; stations_evaluated?: number; anomalies: Array<Record<string, unknown>>;
-}>(`/api/ml/anomalies?variable_id=${encodeURIComponent(variable)}${station ? `&station_id=${encodeURIComponent(station)}` : "&spatial=true"}`);
+export const getAnomalies = (variable: string) => api<SpatialAnomaliesResponse>(
+  `/api/ml/anomalies?variable_id=${encodeURIComponent(variable)}&spatial=true`,
+);
+export const getTemporalAnomalies = (station: string, variable: string) => api<TemporalAnomaliesResponse>(
+  `/api/ml/anomalies?variable_id=${encodeURIComponent(variable)}&station_id=${encodeURIComponent(station)}`,
+);
 export const getCorrelation = (station: string, a: string, b: string, days: number) =>
   api<Record<string, unknown>>(`/api/ml/correlations?station_id=${encodeURIComponent(station)}&var_a=${encodeURIComponent(a)}&var_b=${encodeURIComponent(b)}&days=${days}`);
-export const getClusters = () => api<{ status: string; n_clusters: number; clusters: Array<Record<string, unknown>> }>("/api/ml/clusters");
+export const getClusters = () => api<ClustersResponse>("/api/ml/clusters");
 export const askAgent = (query: string) => api<AgentAnswer>("/api/agent/query", {
   method: "POST", body: JSON.stringify({ query }),
 });
