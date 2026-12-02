@@ -27,6 +27,7 @@ The persistent lease is claimed with a conditional update/insert and renewed onl
 
 - An expired lease can be claimed by a later process. A failed renewal is treated as lease loss.
 - A Python thread running a connector cannot be safely killed by cancelling the awaiting asyncio task. The worker waits for that thread to finish before retrying locally.
+- On normal task cancellation, the worker shields and drains the connector task before releasing its lease. A hung connector can therefore delay shutdown; provider timeouts bound HTTP work, but archive parsing has no hard thread-kill mechanism.
 - Side effects are not fenced by a database generation token. If a process is paused long enough to lose a lease while its thread continues, another process could claim the lease. Keep the scheduler count at one with SQLite and do not claim exactly-once execution.
 - A process crash can leave a lease until its short expiry window. Run status is durable in `source_runs`; process-local heartbeat state is not.
 - Retry jitter and leases prevent synchronized/redundant runs within this scheduler design, but there is no cross-process provider-wide rate-limit token bucket. Keep a single scheduler with SQLite and observe provider limits before increasing concurrency.
