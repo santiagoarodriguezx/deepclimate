@@ -27,6 +27,20 @@ class QueryPlanner:
                 target_muni = m.capitalize().replace("Itagui", "Itagüí").replace("Medellin", "Medellín")
                 break
 
+        if any(word in q for word in ["entrenamiento", "entrenar", "elegibilidad", "datos suficientes", "modelo listo"]):
+            if target_muni:
+                plan.append({"tool": "get_stations", "args": {"municipality": target_muni, "station_type": "air_quality"}})
+            station_id = "__municipality_station__" if target_muni else "MED-PJIC"
+            plan.append({
+                "tool": "get_training_eligibility",
+                "args": {
+                    "station_id": station_id,
+                    "variable_id": "PM25",
+                    "horizon_hours": self._forecast_horizon(q),
+                },
+            })
+            return plan
+
         # 2. Specific intent: "algo extraño", "anomalías", "resumen valle", "cómo está el valle"
         if any(w in q for w in ["extraño", "anomalía", "anomalia", "atención", "emergencia", "pasa algo", "resumen ambiental"]):
             plan.append({"tool": "get_data_freshness", "args": {"variable_id": "PM25"}})
@@ -95,3 +109,8 @@ class QueryPlanner:
         if forecast and any(w in q for w in ["probabilidad", "va a llover", "llover", "llov"]):
             return "rain_probability"
         return "rain"
+
+    @staticmethod
+    def _forecast_horizon(query: str) -> int:
+        match = re.search(r"\b(24|48|72)\s*(?:h|horas?)\b", query.lower())
+        return int(match.group(1)) if match else 24

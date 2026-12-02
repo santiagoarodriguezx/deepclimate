@@ -215,6 +215,8 @@ REGLAS ESTRICTAS:
             evidence["anomalies_found"].extend(anoms)
         elif tool_name == "forecast_variable" and isinstance(result, dict):
             evidence["ml_models"].add(f"Forecasting: {result.get('model', 'Autoregressive Ridge')}")
+        elif tool_name == "get_training_eligibility" and isinstance(result, dict):
+            evidence["ml_models"].add(f"Training eligibility: {result.get('status', 'unavailable')}")
         elif tool_name == "find_correlations" and isinstance(result, dict):
             evidence["ml_models"].add("Pearson & Spearman Lagged Correlation")
         elif tool_name == "get_active_events" and isinstance(result, list):
@@ -421,13 +423,30 @@ REGLAS ESTRICTAS:
             last_p = points[-1] if points else {}
 
             lines = [
-                f"**Pronóstico de {fc.get('variable_id', 'Variable')} a {fc.get('horizon_hours', 24)} horas:**",
+                f"**Pronóstico de {fc.get('variable_id', 'Variable')} a {fc.get('horizon_hours', 24)} horas{', experimental' if fc.get('experimental') else ''}:**",
                 f"El modelo ({fc.get('model')}) proyecta un valor inicial de **{first_p.get('prediction', 'N/A')} µg/m³** "
                 f"y un valor hacia el final del horizonte de **{last_p.get('prediction', 'N/A')} µg/m³**. "
                 "No hay un intervalo de incertidumbre calibrado disponible para este pronóstico.",
-                f"Métricas de validación empírica: **MAE = {metric.get('mae')}**, **RMSE = {metric.get('rmse')}**, **R² = {metric.get('r2')}**."
+                f"Validación walk-forward: **MAE = {metric.get('mae')}**, **RMSE = {metric.get('rmse')}**, "
+                f"**sesgo = {metric.get('bias')}**, **persistencia = {metric.get('persistence_mae')}**, "
+                f"**seasonal naive = {metric.get('seasonal_naive_mae')}**."
             ]
             return "\n\n".join(lines)
+
+        if "get_training_eligibility" in results:
+            diagnostic = results["get_training_eligibility"]
+            horizon = diagnostic.get("horizon_hours", 24)
+            experimental = " (experimental)" if horizon >= 48 else ""
+            available = diagnostic.get("available_observations", 0)
+            required = diagnostic.get("required_observations", 0)
+            latest = diagnostic.get("last_valid_observation") or "sin registro válido"
+            return (
+                f"**Elegibilidad PM2.5 a {horizon} horas{experimental}: {diagnostic.get('status', 'indisponible')}.** "
+                f"Hay {available} horas consecutivas disponibles y se requieren {required}; "
+                f"la última observación válida es {latest}. {diagnostic.get('reason', '')} "
+                "La cobertura suficiente todavía requiere walk-forward, comparación con persistencia y seasonal naive, "
+                "y evaluación frente al campeón del mismo horizonte."
+            ).strip()
 
         # Generic summary
         return "He consultado los datos actualizados del SIATA y procesado los modelos analíticos solicitados. Consulte el bloque de evidencia para ver los detalles verificables."
