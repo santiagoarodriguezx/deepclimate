@@ -46,7 +46,7 @@ export function OperationsCenter() {
           {decisions.map((decision) => <article key={decision.id} className="grid gap-2 py-4 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-start">
             <div className="flex items-center gap-2">{decision.allowed ? <CircleCheck className="size-4" /> : <CircleX className="size-4 text-[var(--muted)]" />}<span className="text-[10px] uppercase tracking-wider text-[var(--muted)]">{decision.action.replaceAll("_", " ")}</span></div>
             <div><p className="text-xs font-medium">{decision.subject}</p><p className="mt-1 text-[11px] leading-5 text-[var(--muted)]">{decision.reason}</p>
-              {Object.keys(decision.metadata).length > 0 && <dl className="mt-2 flex flex-wrap gap-1.5">{Object.entries(decision.metadata).map(([key, value]) => <div key={key} className="rounded-md border border-[var(--line)] px-2 py-1 text-[9px] text-[var(--muted)]"><dt className="inline">{key.replaceAll("_", " ")}: </dt><dd className="inline font-mono">{formatEvidence(value)}</dd></div>)}</dl>}
+              {Object.keys(decision.metadata).length > 0 && <dl className="mt-2 flex flex-wrap gap-1.5">{decisionEvidenceEntries(decision.metadata).map(([key, value]) => <div key={key} className="rounded-md border border-[var(--line)] px-2 py-1 text-[9px] text-[var(--muted)]"><dt className="inline">{key.replaceAll("_", " ")}: </dt><dd className="inline font-mono">{formatEvidence(value)}</dd></div>)}</dl>}
             </div>
             <time className="text-[10px] text-[var(--muted)] sm:text-right">{formatDate(decision.created_at)}</time>
           </article>)}
@@ -72,5 +72,16 @@ function labelStatus(status: string) {
 function formatEvidence(value: unknown) {
   if (typeof value === "number") return Number.isInteger(value) ? String(value) : value.toFixed(3);
   if (typeof value === "boolean") return value ? "sí" : "no";
+  if (typeof value === "object" && value !== null) return JSON.stringify(value);
   return String(value ?? "—");
+}
+
+function decisionEvidenceEntries(metadata: Record<string, unknown>): Array<[string, unknown]> {
+  const evidence = metadata.evidence;
+  if (typeof evidence !== "object" || evidence === null || Array.isArray(evidence)) {
+    return Object.entries(metadata);
+  }
+  const entries: Array<[string, unknown]> = Object.entries(metadata).filter(([key]) => key !== "evidence");
+  for (const [key, value] of Object.entries(evidence)) entries.push([`evidence_${key}`, value]);
+  return entries;
 }
