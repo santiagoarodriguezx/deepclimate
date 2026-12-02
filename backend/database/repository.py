@@ -348,6 +348,7 @@ class EnvironmentalRepository:
             model_name=run_data["model_name"],
             station_id=run_data["station_id"],
             variable_id=run_data["variable_id"],
+            horizon_hours=run_data.get("horizon_hours"),
             trained_at=run_data["trained_at"],
             training_points=run_data["training_points"],
             validation_points=run_data["validation_points"],
@@ -360,8 +361,17 @@ class EnvironmentalRepository:
         self.db.commit()
         return run
 
-    def get_model_runs(self, station_id: str, variable_id: str, limit: int = 20) -> List[ModelRun]:
-        return self.db.query(ModelRun).filter(
+    def get_model_runs(
+        self,
+        station_id: str,
+        variable_id: str,
+        limit: int = 20,
+        horizon_hours: int | None = None,
+    ) -> List[ModelRun]:
+        query = self.db.query(ModelRun).filter(
             ModelRun.station_id == station_id,
             ModelRun.variable_id == variable_id,
-        ).order_by(desc(ModelRun.trained_at)).limit(limit).all()
+        )
+        if horizon_hours is not None:
+            query = query.filter(ModelRun.horizon_hours == horizon_hours)
+        return query.order_by(desc(ModelRun.trained_at)).limit(limit).all()

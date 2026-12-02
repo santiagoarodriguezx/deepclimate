@@ -179,6 +179,8 @@ class ModelRun(Base):
     model_name = Column(String(128), nullable=False)
     station_id = Column(String(64), nullable=False, index=True)
     variable_id = Column(String(32), nullable=False, index=True)
+    # NULL identifies a legacy run that has no horizon-specific evaluation.
+    horizon_hours = Column(Integer, nullable=True, index=True)
     trained_at = Column(DateTime, nullable=False)
     training_points = Column(Integer, nullable=False)
     validation_points = Column(Integer, nullable=False)
@@ -194,6 +196,7 @@ class ModelRun(Base):
             "model_name": self.model_name,
             "station_id": self.station_id,
             "variable_id": self.variable_id,
+            "horizon_hours": self.horizon_hours,
             "trained_at": self.trained_at.isoformat() if self.trained_at else None,
             "training_points": self.training_points,
             "validation_points": self.validation_points,
