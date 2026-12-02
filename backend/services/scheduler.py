@@ -74,13 +74,15 @@ def get_worker_statuses() -> list[dict]:
 def _seconds_until_due(source_id: str, interval_seconds: int) -> float:
     now = datetime.datetime.utcnow()
     with get_db() as db:
-        recent = db.query(SourceRun).filter(SourceRun.source_id == source_id).order_by(
+        recent = db.query(SourceRun.finished_at, SourceRun.status).filter(
+            SourceRun.source_id == source_id,
+        ).order_by(
             SourceRun.finished_at.desc(), SourceRun.id.desc(),
         ).limit(10).all()
     if not recent or recent[0].finished_at is None:
         return 0
-    last = recent[0]
-    if last.status in {"failed", "partial"}:
+    last_finished_at, last_status = recent[0]
+    if last_status in {"failed", "partial"}:
         failure_streak = 0
         for run in recent:
             if run.status not in {"failed", "partial"}:
@@ -92,7 +94,7 @@ def _seconds_until_due(source_id: str, interval_seconds: int) -> float:
         wait = min(3600, base_wait * random.uniform(0.8, 1.2))
     else:
         wait = interval_seconds
-    elapsed = max(0.0, (now - last.finished_at).total_seconds())
+    elapsed = max(0.0, (now - last_finished_at).total_seconds())
     return max(0.0, wait - elapsed)
 
 
@@ -180,7 +182,15 @@ async def periodic_worker(
     lease_seconds = max(300, min(interval_seconds, 600))
     renew_seconds = max(30, lease_seconds // 3)
     while True:
-        delay = await asyncio.to_thread(_seconds_until_due, source_id, interval_seconds)
+        try:
+            delay = await asyncio.to_thread(_seconds_until_due, source_id, interval_seconds)
+        except Exception as exc:
+            state.status = "failed"
+            state.failures += 1
+            state.last_error = f"{type(exc).__name__}: {str(exc)[:300]}"
+            logger.exception("Failed to calculate next run source=%s", source_id)
+            await asyncio.sleep(60)
+            continue
         state.next_due_at = datetime.datetime.utcnow() + datetime.timedelta(seconds=delay)
         if delay > 0:
             state.status = "scheduled"

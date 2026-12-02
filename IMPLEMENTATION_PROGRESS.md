@@ -66,23 +66,27 @@ Committed incrementally; each phase records decisions, verification and pending 
 
 ### Fase 9 — CI/CD y despliegue
 - [x] Workflows, Dockerfiles, Compose, usuarios no privilegiados donde aplica y comandos DX presentes en el repositorio.
-- [ ] No se ejecutaron Docker build, workflows ni validaciones de despliegue; no se afirma que hayan pasado.
+- [x] Los workflows automáticos de calidad del PR #1 pasaron; no ejecutaron suites de tests. No se ejecutó Docker build.
 
 ### Fase 10 — Documentación
 - [x] README y los 12 documentos técnicos requeridos actualizados; diagramas Mermaid y limitaciones externas descritas.
 
 ### Fase 11 — Validación integral
-- [ ] No ejecutada en esta continuación: tests, typecheck, lint, build, Docker e integraciones. No se activaron ingestas ni se modificó el contenido de la base para completar métricas.
+- [ ] No se ejecutaron suites de tests ni Docker build. Los workflows automáticos de GitHub hicieron typecheck, lint, build y auditorías al procesar el PR #1.
+- [x] Se activaron ingestas operativas reales por solicitud del usuario; sus resultados y límites se registran abajo. No son resultados de pruebas.
 
 ### Fase 12 — Entrega
 - [x] `IMPLEMENTATION_REPORT.md` registra métricas locales, auditorías, historial agrupado, límites y comandos operativos.
 
-### Estado de la base local — consulta SQLite de solo lectura
-- Estaciones: 465; observaciones: 7.284.
-- `model_runs`: 0; `forecast_runs`: 303 (300 `model_not_trained`, 3 `station_not_found`).
-- Pronósticos de corto horizonte persistidos: 0; datos regionales: 502; eventos ambientales: 3.
-- Historial de `source_runs`: 7 entradas. La más reciente termina el 30/10/2026 18:03 UTC; no hay ejecución local registrada después de esa fecha.
-- Esta inspección no ejecutó tests, ingestas ni escrituras en la base.
+### Línea base previa a reactivar el scheduler
+- Estaciones: 465; observaciones: 7.284; modelos: 0; fuentes con historial hasta el 30/10/2026.
+
+### Estado local tras reactivar el scheduler — SQLite consultado en solo lectura
+- Estaciones: 465; observaciones: 50.428; `model_runs`: 0; `forecast_runs`: 303 (300 `horizon_not_validated`, 3 `station_not_found`).
+- Pronósticos de corto horizonte: 161; productos regionales: 957; eventos ambientales: 4; ejecuciones de fuentes: 18.
+- SIATA en vivo terminó `success` a las 22:26:23 UTC; el endpoint de frescura encontró 23 de 101 estaciones PM2.5 con dato válido en los últimos 30 minutos. La última lectura válida era de las 22:14 UTC.
+- Open-Meteo y NASA POWER terminaron `success` a las 22:24 UTC. El backfill continúa desde checkpoints, pero su estado sigue siendo `partial`.
+- Antes del ajuste `dd5c989`, el endpoint de salud respondió `healthy` pese a la cobertura parcial; ahora `api_status` distingue la disponibilidad del API de `status=degraded` en la frescura PM2. No se alteró ni borró el historial existente.
 
 ### Commits de esta continuación
 - Scheduler/políticas: `935c7a2`, `6ad6655`, `9d314ec`, `25658c3`, `6978b45`, `002daa6`, `d6c87c7`, `ae1dc66`, `7af928a`, `89e16e9`.
@@ -90,8 +94,8 @@ Committed incrementally; each phase records decisions, verification and pending 
 - Operaciones y fuentes: `5450f02`, `8fad4a0`, `b6af5a8`, `7f1cccc`, `0db59fe`.
 - Ejecución manual y entrega: `2448978`, `c37fc50`, `7854e26`, `5d68f45`.
 - No se agregó, ejecutó ni cambió de nombre ningún test.
-- `frontend/next-env.d.ts` sigue como modificación preexistente del usuario y no se incluyó en commits.
-- Historial desde `wip/rediseno-oct`: 111 commits después del commit del informe; el cierre de este archivo añade el siguiente commit documental.
+- `frontend/next-env.d.ts` fue regenerado por Next.js al iniciar la vista; `frontend/AGENTS.md` y `data/source_catalog.json` recibieron cambios locales generados por Next.js/descubrimiento y no se incluyeron en commits.
+- El historial del PR #1 se conserva en `main`; los commits del arreglo operativo siguen separados en `fix/scheduler-due-calculation`.
 
 ## Decisions log
 
@@ -168,3 +172,20 @@ Committed incrementally; each phase records decisions, verification and pending 
 - `e11e542`: NASA POWER Daily solicita `time-standard=UTC` de forma explícita y conserva el estándar en metadatos de ejecución y filas. El endpoint oficial confirma este parámetro; las fechas diarias guardadas representan medianoche UTC del día válido.
 - `8716df1`: los commits de cada sesión abierta dentro de jobs programados o manuales validan y extienden condicionalmente el lease antes del commit. La actualización del lease queda en la misma transacción que los resultados, así un worker cuya propiedad venció no confirma escrituras de base de datos tras el takeover.
 - El fencing no puede detener hilos bloqueados ni cubrir efectos fuera de la base (por ejemplo, una descarga ya iniciada); tampoco coordina cuotas externas entre procesos. No se ejecutaron pruebas ni validaciones de código, por instrucción del usuario.
+
+## Continuación — actualización operativa SIATA — 2026-12-02
+
+- `f98326a`: el cálculo del vencimiento consultaba instancias ORM después de cerrar su sesión; ahora proyecta columnas escalares y el worker deja errores de agenda visibles y reintenta en vez de terminarse.
+- `e6ab289`: los sidecars de metadatos del backfill se ignoran junto con los archivos crudos.
+- `2f6d06b`: documenta el comportamiento de recuperación del scheduler.
+- `dd5c989`: `/api/health` informa disponibilidad del API por separado y agrega cobertura, denominador y distribución; cobertura PM2.5 parcial ya no aparece como estado general `healthy`.
+- Se iniciaron FastAPI y el scheduler independiente contra la base local compartida. La actualización manual y el siguiente ciclo SIATA terminaron correctamente; SIATA contabilizó 546 registros en el ciclo periódico, 23 estaciones PM2.5 tenían hora válida reciente, Open-Meteo insertó 385 productos y NASA POWER 70.
+- La API responde en local y el scheduler sigue activo; se desactivaron los workers embebidos de FastAPI para evitar duplicar el scheduler. No se ejecutaron suites de tests.
+
+## Continuación — backfill y vigencia local — 2026-12-02
+
+- `bd1df1e`: el importador histórico relaciona observaciones por ID/código de estación; si el código no tiene una coincidencia única, cuenta las filas omitidas en el checkpoint en vez de abortar la hoja. El archivo XLS no contiene coordenadas de `MED-MANT`, así que no se inventó una estación ni ubicación.
+- La corrida real del backfill avanzó cuatro hojas y procesó el XLS bloqueante; registró 5.161 filas omitidas de `MED-MANT`, 72.127 observaciones acumuladas del archivo Mayo–Diciembre 2016 y dejó el archivo `partial` porque quedan hojas pendientes.
+- Snapshot local de solo lectura: 465 estaciones, 81.594 observaciones, cero modelos, 303 pronósticos históricos (300 `horizon_not_validated`, 3 `station_not_found`), 161 nowcasts, 957 productos regionales, 5 eventos y 28 ejecuciones de fuentes.
+- SIATA en vivo tuvo éxito a las 22:41:52 UTC con 546 registros; PM2.5 más reciente a las 22:28 UTC en 23/101 estaciones (22,8%). `/api/health` indica `api_status=healthy` y `status=degraded`; `/api/dashboard` devolvió HTTP 200 y 972.294 bytes. No son mediciones de benchmark.
+- FastAPI y el scheduler standalone siguen activos en localhost. No se ejecutaron tests.

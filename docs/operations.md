@@ -2,7 +2,7 @@
 
 ## Daily status review
 
-1. Check `/api/health/live` for process liveness and `/api/health/ready` for database readiness. `/api/health` also summarizes station freshness and can report `degraded` when no PM2.5 station is online.
+1. Check `/api/health/live` for process liveness and `/api/health/ready` for database readiness. `/api/health` reports API availability separately from PM2.5 freshness; its overall status is `degraded` for partial station coverage and `unavailable` when no PM2.5 station is online. The payload includes the fresh-station count, denominator, coverage percentage, and status distribution.
 2. Read `/api/scheduler/status` for active leases, last source runs, interval, process-local state and failure details.
 3. Read `/api/sources` and `/api/sources/data` for connector state and regional coverage. A credential being present does not imply a successful provider call.
 4. Review `/api/events` for active events and the operations page for freshness/anomaly context.

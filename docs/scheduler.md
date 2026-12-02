@@ -21,7 +21,7 @@ sequenceDiagram
   end
 ```
 
-The persistent lease is claimed with a conditional update/insert and renewed only while the owner has a live lease. The API status route reports configured workers, due interval, active lease owner/deadline, latest source run, and process-local worker state. Failed and partial runs use bounded exponential retry delay, capped at one hour with ±20% jitter; peer jobs remain independent. Returned failed/partial results update worker failure count and last error as well as the durable source-run history. `GET /api/scheduler/status` is the operator view.
+The persistent lease is claimed with a conditional update/insert and renewed only while the owner has a live lease. Due-time calculation reads scalar run fields before closing its session; if that read fails, the worker logs the error and retries after one minute instead of terminating. The API status route reports configured workers, due interval, active lease owner/deadline, latest source run, and process-local worker state. Failed and partial runs use bounded exponential retry delay, capped at one hour with ±20% jitter; peer jobs remain independent. Returned failed/partial results update worker failure count and last error as well as the durable source-run history. `GET /api/scheduler/status` is the operator view.
 
 ## Failure and recovery limits
 
