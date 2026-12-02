@@ -19,61 +19,75 @@ Committed incrementally; each phase records decisions, verification and pending 
 - No secrets committed; `.env` stays out of Git.
 - Every logical change gets its own Conventional Commit.
 
-## Phase tracker
+## Estado actual — 2026-12-02
 
-### Phase 0 — Protection and initial stabilization
-- [x] Inspect Git state, working tree, branches, recent log.
-- [x] Backup branch `wip/rediseno-oct` with the pending redesign.
-- [x] Implementation branch `feat/deepclimate-production`.
-- [x] Consistent SQLite backup before structural changes.
-- [ ] Dependency audit and security fixes (Next.js, cross-spawn, minimatch).
-- [ ] Secrets review and rotation guidance.
+### Fase 0 — Protección y estabilización
+- [x] Inspección de ramas, historial, cambios pendientes y arquitectura.
+- [x] Rama de respaldo `wip/rediseno-oct` y rama `feat/deepclimate-production`.
+- [x] Backup SQLite consistente antes de migraciones estructurales.
+- [x] Auditoría de dependencias: `npm audit` sin vulnerabilidades reportadas; `uv lock --check` sin cambios; `pip-audit` sin vulnerabilidades conocidas en dependencias fijadas.
+- [x] Revisión inicial de secretos: `.env` y `frontend/.env.local` ignorados/no rastreados; búsqueda por patrones comunes no encontró claves en el checkout ni historial inspeccionado. No se leyeron ni rotaron credenciales; el escaneo por patrones no es prueba exhaustiva.
 
-### Phase 1 — Frontend recovery
-- [x] Restore satellite page view (remove broken import).
-- [x] Fix React purity / hydration (`Date.now()` in render).
-- [x] Implement missing routes: `/weather`, `/air-quality`, `/predictions`, `/anomalies`, `/models`.
-- [x] Unify theme detection.
-- [x] Remove genuine dead code; reuse orphaned components where useful.
-- [x] `npm run typecheck`, `npm run lint`, `npm run build`, `npm audit` green.
+### Fase 1 — Frontend
+- [x] Recuperación satelital, pureza/hidratación, rutas meteorológicas/aire/pronóstico/anomalías/modelos, tema y limpieza de código muerto.
+- [x] Tablas de datos y trazabilidad de Jev con estructura semántica y desplazamiento accesible.
+- [ ] No se repitieron typecheck, lint, build ni pruebas en esta continuación, por instrucción explícita del usuario.
 
-Commits: `9f69b2e`, `b7995da`, `152ee74`, `19c7360`, `1aa9e30`, `e501f8f` and the page commits.
+### Fase 2 — Ingesta y scheduler
+- [x] Scheduler independiente, leases renovables, recuperación de expiración, backfill con checkpoints, procedencia/calidad y catálogo consultable.
+- [x] Reintentos exponenciales con jitter, pacing local por host, `Retry-After`, estado de última ejecución correcta, errores y heartbeat.
+- [ ] No existe token bucket distribuido por proveedor ni fencing de escrituras entre procesos; SQLite debe operar con un scheduler.
+- [ ] IDEAM Socrata se registra como candidato, no se ingiere: el esquema publicado no declara zona horaria ni estado de validación por observación.
 
-### Phase 2 — Autonomous ingestion engine
-- [ ] Standalone scheduler entrypoint and renewable leases.
-- [ ] Scheduler observability (per-worker state, heartbeats).
-- [ ] Historical backfill connected to scheduler with checkpoints.
-- [ ] Quality/provenance contract fixes.
-- [ ] Source catalog made functional.
+### Fase 3 — ML
+- [x] Diagnósticos de elegibilidad, requisitos por horizonte, validación temporal, baselines y auditoría de promoción/rechazo.
+- [ ] La base local no tiene modelos registrados. No hay pronósticos de estación válidos hasta reunir series continuas y recientes; la incertidumbre no está calibrada.
 
-### Phase 3 — Scientifically valid ML
-- [ ] Explain and surface training eligibility diagnostics.
-- [ ] Horizon-specific requirements and validation.
-- [ ] Model registry lifecycle and promotion audit.
+### Fase 4 — Jev
+- [x] Herramientas tipadas y allowlist, presupuestos, proxy autenticado, decisiones persistentes `allow/defer/skip/retry/quarantine`, asociación a ejecuciones y trazabilidad con latencia.
+- [x] Errores de herramientas se sanitizan antes de incluirse en contexto enviado a explicadores remotos.
+- [ ] Autenticación Basic compartida y límites locales por proceso no proporcionan identidad individual/MFA ni rate limiting coordinado. Prioridad/expiración de políticas no tienen semántica operativa porque cada autorización corresponde a una ejecución inmediata.
 
-### Phase 4 — Jev operational intelligence
-- [ ] Enforce ingestion policy decisions.
-- [ ] Expand typed tools and analytical coverage.
-- [ ] Security controls (budgets, limits, tracing).
+### Fase 5 — Anomalías, clustering y correlaciones
+- [x] Detector temporal y eventos, deduplicación, clustering estandarizado con diagnósticos, correlaciones horarias alineadas y limitaciones estadísticas expuestas.
 
-### Phase 5 — Anomalies, clustering, correlations
-- [ ] Integrate `TemporalAnomalyDetector`.
-- [ ] Multi-feature clustering with scaling and diagnostics.
-- [ ] Correlation improvements.
+### Fase 6 — Backend
+- [x] Lifespan y workers separados/embebidos configurables, Alembic con migración aplicada al SQLite local, autenticación interna del agente, límites de solicitud, compresión, salud/readiness, `dictConfig`, request ID y lockfile Python.
+- [ ] No se midieron de nuevo latencia/tamaño/cantidad de consultas del dashboard; gzip está habilitado, su impacto no está medido.
 
-### Phase 6 — Backend production readiness
-- [ ] Lifespan/worker separation, logging, health checks.
-- [ ] Alembic migrations.
-- [ ] API auth and rate limiting.
-- [ ] Dashboard performance and compression.
-- [ ] `pyproject.toml` + lockfile.
+### Fase 7 — Persistencia
+- [x] SQLite WAL/timeout, backups consistentes, restauración documentada, retención preview-first y desactivada por defecto.
+- [ ] No hay backup automático ni restauración ejecutada sobre copia aislada en esta continuación.
 
-### Phase 7 — Persistence, backups, retention
-### Phase 8 — Testing and quality
-### Phase 9 — CI/CD, Docker, DX
-### Phase 10 — Documentation
-### Phase 11 — End-to-end validation
-### Phase 12 — Final report
+### Fase 8 — Pruebas y calidad
+- [ ] Sin pruebas nuevas o ejecutadas en esta continuación por solicitud del usuario. Los resultados históricos anotados abajo pertenecen a turnos anteriores.
+
+### Fase 9 — CI/CD y despliegue
+- [x] Workflows, Dockerfiles, Compose, usuarios no privilegiados donde aplica y comandos DX presentes en el repositorio.
+- [ ] No se ejecutaron Docker build, workflows ni validaciones de despliegue; no se afirma que hayan pasado.
+
+### Fase 10 — Documentación
+- [x] README y los 12 documentos técnicos requeridos actualizados; diagramas Mermaid y limitaciones externas descritas.
+
+### Fase 11 — Validación integral
+- [ ] No ejecutada en esta continuación: tests, typecheck, lint, build, Docker e integraciones. No se activaron ingestas ni se modificó el contenido de la base para completar métricas.
+
+### Fase 12 — Entrega
+- [ ] `IMPLEMENTATION_REPORT.md` pendiente de redactar al completar los cambios de esta continuación.
+
+### Estado de la base local — consulta SQLite de solo lectura
+- Estaciones: 465; observaciones: 7.284.
+- `model_runs`: 0; `forecast_runs`: 303 (300 `model_not_trained`, 3 `station_not_found`).
+- Pronósticos de corto horizonte persistidos: 0; datos regionales: 502; eventos ambientales: 3.
+- Historial de `source_runs`: 7 entradas. La más reciente termina el 30/10/2026 18:03 UTC; no hay ejecución local registrada después de esa fecha.
+- Esta inspección no ejecutó tests, ingestas ni escrituras en la base.
+
+### Commits de esta continuación
+- Scheduler/políticas: `935c7a2`, `6ad6655`, `9d314ec`, `25658c3`, `6978b45`, `002daa6`, `d6c87c7`, `ae1dc66`, `7af928a`, `89e16e9`.
+- Jev: `b87cab5`, `f210684`, `0318d41`, `0ef1b65`.
+- Operaciones y fuentes: `5450f02`, `8fad4a0`, `b6af5a8`, `7f1cccc`, `0db59fe`.
+- No se agregó, ejecutó ni cambió de nombre ningún test.
+- `frontend/next-env.d.ts` sigue como modificación preexistente del usuario y no se incluyó en commits.
 
 ## Decisions log
 
