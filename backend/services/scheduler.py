@@ -96,26 +96,18 @@ def _claim_lease(job_id: str, owner_id: str, lease_seconds: int) -> bool:
     deadline = now + datetime.timedelta(seconds=lease_seconds)
     try:
         with get_db() as db:
-            row = db.query(JobLease).filter(JobLease.job_id == job_id).first()
-            if row is None:
-                db.add(JobLease(job_id=job_id, owner_id=owner_id, locked_until=deadline, updated_at=now))
-                db.flush()
-                return True
-            if row.locked_until > now and row.owner_id != owner_id:
-                return False
-            row.owner_id = owner_id
-            row.locked_until = deadline
-            row.updated_at = now
-            db.flush()
-            return True
-    except IntegrityError:
-        # Concurrent first insert: retry as an atomic conditional update.
-        with get_db() as db:
             updated = db.query(JobLease).filter(
                 JobLease.job_id == job_id,
                 JobLease.locked_until <= now,
             ).update({"owner_id": owner_id, "locked_until": deadline, "updated_at": now})
-            return updated == 1
+            if updated:
+                return True
+            db.add(JobLease(job_id=job_id, owner_id=owner_id, locked_until=deadline, updated_at=now))
+            db.flush()
+            return True
+    except IntegrityError:
+        # An active lease already exists, or another owner inserted it first.
+        return False
 
 
 def _release_lease(job_id: str, owner_id: str) -> None:
@@ -140,6 +132,7 @@ def _renew_lease(job_id: str, owner_id: str, lease_seconds: int) -> bool:
         updated = db.query(JobLease).filter(
             JobLease.job_id == job_id,
             JobLease.owner_id == owner_id,
+            JobLease.locked_until > now,
         ).update({"locked_until": deadline, "updated_at": now})
         return updated == 1
 
