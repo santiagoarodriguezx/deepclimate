@@ -1,0 +1,34 @@
+# Scheduler
+
+`python -m backend.scheduler_main` starts the standalone scheduler. In Docker Compose, the API sets `DEEPCLIMATE_EMBEDDED_WORKERS=false` and the scheduler runs separately against the same persistent database. For local development, the API lifespan can host embedded workers. Do not intentionally run both sets without understanding that they share the same lease table.
+
+```mermaid
+sequenceDiagram
+  participant W as Worker
+  participant DB as Database
+  participant S as Source job
+  W->>DB: Read latest run / calculate due time
+  W->>DB: Claim lease conditionally
+  alt lease unavailable
+    W-->>W: Wait and retry
+  else lease acquired
+    W->>S: Run connector in worker thread
+    loop while job runs
+      W->>DB: Renew lease heartbeat
+    end
+    S-->>W: Result or error
+    W->>DB: Store run and release owned lease
+  end
+```
+
+The persistent lease is claimed with a conditional update/insert and renewed only while the owner has a live lease. The API status route reports configured workers, due interval, active lease owner/deadline, latest source run, and process-local worker state. A failed run uses bounded exponential retry delay; peer jobs remain independent. `GET /api/scheduler/status` is the operator view.
+
+## Failure and recovery limits
+
+- An expired lease can be claimed by a later process. A failed renewal is treated as lease loss.
+- A Python thread running a connector cannot be safely killed by cancelling the awaiting asyncio task. The worker waits for that thread to finish before retrying locally.
+- Side effects are not fenced by a database generation token. If a process is paused long enough to lose a lease while its thread continues, another process could claim the lease. Keep the scheduler count at one with SQLite and do not claim exactly-once execution.
+- A process crash can leave a lease until its short expiry window. Run status is durable in `source_runs`; process-local heartbeat state is not.
+- Inspect source errors and last success before manually replaying an ingestion job. The backfill checkpoints and uniqueness constraint make normal replay resumable/idempotent, but operators should still preserve the database and raw archive.
+
+Intervals and job enable flags are listed in [README configuration](../README.md#configuración). A worker can be disabled with its corresponding `*_ENABLED=false` setting.
