@@ -15,7 +15,7 @@ HORIZONS_MINUTES = (15, 30, 60, 180, 360, 720, 1440)
 HISTORY_DAYS = 14
 MAX_HISTORY_POINTS = 1000
 CURRENT_MAX_AGE_HOURS = 3
-MODEL_VERSION = "1.0.0"
+MODEL_VERSION = "1.1.0"
 
 
 def _estimate(rows: list[dict], horizon_minutes: int) -> dict:
@@ -33,10 +33,8 @@ def _estimate(rows: list[dict], horizon_minutes: int) -> dict:
         x_mean = statistics.fmean(x)
         y_mean = statistics.fmean(values)
         denominator = sum((value - x_mean) ** 2 for value in x)
-        intercept = y_mean
         if denominator > 0:
             slope = sum((xv - x_mean) * (yv - y_mean) for xv, yv in zip(x, values)) / denominator
-            intercept = y_mean - slope * x_mean
             recent_spread = max(0.5, statistics.pstdev(values))
             damped_delta = slope * hours * math.exp(-hours / 4)
             damped_delta = max(-2 * recent_spread, min(2 * recent_spread, damped_delta))
@@ -47,22 +45,9 @@ def _estimate(rows: list[dict], horizon_minutes: int) -> dict:
         damped_delta = 0.0
 
     prediction = max(0.0, persistence + damped_delta)
-    if len(recent) >= 3 and len(values) > 2:
-        x_values = [
-            (row["timestamp"] - latest["timestamp"]).total_seconds() / 3600 for row in recent
-        ]
-        residuals = [value - (intercept + slope * x) for value, x in zip(values, x_values)]
-        sigma = max(0.5, math.sqrt(statistics.fmean([error * error for error in residuals])))
-    else:
-        sigma = max(1.0, statistics.pstdev(values)) if len(values) > 1 else max(1.0, persistence * 0.15)
-
-    uncertainty = 1.96 * sigma * math.sqrt(max(hours, 0.25))
     return {
         "prediction": prediction,
         "persistence_prediction": persistence,
-        "sigma": sigma,
-        "lower": max(0.0, prediction - uncertainty),
-        "upper": prediction + uncertainty,
         "model_name": method,
         "slope_per_hour": slope,
         "recent_points": len(recent),
@@ -162,11 +147,10 @@ def generate_short_horizon_forecasts(db: Session, now: datetime.datetime | None 
             evaluation = _walk_forward_evaluation(rows, horizon)
             payload = {
                 "evaluation": evaluation,
-                "uncertainty_method": "Heuristic interval from recent fit residuals; not calibrated probabilistic coverage.",
+                "uncertainty_status": "unavailable: no calibrated prediction interval",
                 "quality_score_definition": "Heuristic 0–100 score from freshness, recent sample count, and lead time; not a probability.",
                 "recent_points": result["recent_points"],
                 "slope_per_hour": round(result["slope_per_hour"], 4),
-                "sigma": round(result["sigma"], 3),
             }
             forecast = db.query(ShortHorizonForecast).filter(
                 ShortHorizonForecast.station_id == station.id,
@@ -188,8 +172,8 @@ def generate_short_horizon_forecasts(db: Session, now: datetime.datetime | None 
             forecast.model_version = MODEL_VERSION
             forecast.prediction = round(result["prediction"], 3)
             forecast.persistence_prediction = round(result["persistence_prediction"], 3)
-            forecast.lower = round(result["lower"], 3)
-            forecast.upper = round(result["upper"], 3)
+            forecast.lower = None
+            forecast.upper = None
             forecast.quality_score = round(quality_score, 1)
             forecast.metrics_json = json.dumps(payload, ensure_ascii=False)
             forecast.reason = "Pronóstico experimental de corto plazo basado solo en observaciones SIATA; contrastado con persistencia cuando hay pares temporales suficientes."

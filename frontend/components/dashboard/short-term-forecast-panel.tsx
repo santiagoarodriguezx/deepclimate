@@ -19,8 +19,6 @@ type Summary = {
   horizon: number;
   prediction: number;
   persistence: number;
-  lower: number;
-  upper: number;
   stations: number;
   quality: number | null;
   generatedAt: string;
@@ -33,7 +31,7 @@ export function ShortTermForecastPanel({ forecasts }: { forecasts: ShortTermFore
   const usable = forecasts.filter((row) => row.status === "available" && row.prediction != null &&
     isRecent(row.generated_at, 2) && isRecent(row.source_observation_at, 3));
   const summaries: Summary[] = HORIZONS.flatMap((horizon) => {
-    const rows = usable.filter((row) => row.horizon_minutes === horizon && row.persistence_prediction != null && row.lower != null && row.upper != null);
+    const rows = usable.filter((row) => row.horizon_minutes === horizon && row.persistence_prediction != null);
     if (!rows.length) return [];
     const evaluations = rows.map(evaluation).filter((value): value is NonNullable<ReturnType<typeof evaluation>> => value != null);
     const sampleCount = evaluations.reduce((sum, item) => sum + item.samples, 0);
@@ -41,8 +39,6 @@ export function ShortTermForecastPanel({ forecasts }: { forecasts: ShortTermFore
       horizon,
       prediction: median(rows.map((row) => row.prediction!)),
       persistence: median(rows.map((row) => row.persistence_prediction!)),
-      lower: median(rows.map((row) => row.lower!)),
-      upper: median(rows.map((row) => row.upper!)),
       stations: rows.length,
       quality: medianOrNull(rows.map((row) => row.quality_score).filter((value): value is number => value != null)),
       generatedAt: rows.map((row) => row.generated_at).sort().at(-1)!,
@@ -76,8 +72,6 @@ export function ShortTermForecastPanel({ forecasts }: { forecasts: ShortTermFore
     series: [
       { name: "Tendencia experimental", type: "line", data: summaries.map((row) => row.prediction), smooth: .16, symbol: "circle", symbolSize: 5, lineStyle: { color: "#45c7de", width: 2.5 }, itemStyle: { color: "#45c7de" }, z: 3 },
       { name: "Persistencia", type: "line", data: summaries.map((row) => row.persistence), symbol: "none", lineStyle: { color: "#83d3a4", width: 1.5, type: "dashed" }, itemStyle: { color: "#83d3a4" } },
-      { name: "Límite superior heurístico", type: "line", data: summaries.map((row) => row.upper), symbol: "none", lineStyle: { color: "#7895a6", width: 1, type: "dotted" } },
-      { name: "Límite inferior heurístico", type: "line", data: summaries.map((row) => row.lower), symbol: "none", lineStyle: { color: "#7895a6", width: 1, type: "dotted" } },
     ],
   };
 
@@ -91,7 +85,7 @@ export function ShortTermForecastPanel({ forecasts }: { forecasts: ShortTermFore
         <Clock3 className="size-4 shrink-0" />
         <span>{forecasts.some((row) => row.status === "collecting") ? "El último PM2.5 supera la ventana de frescura; el worker espera datos SIATA recientes." : "El worker publicará esta señal al recibir lecturas PM2.5 recientes y válidas."}</span>
       </div> : <>
-        <div className="min-h-[235px]" role="img" aria-label="Comparación de tendencia experimental de PM2.5 con persistencia y banda heurística de incertidumbre">
+        <div className="min-h-[235px]" role="img" aria-label="Comparación de tendencia experimental de PM2.5 con persistencia; incertidumbre no calibrada">
           <EChart option={option} style={{ height: 235, width: "100%" }} notMerge lazyUpdate />
         </div>
         <div className="mt-2 overflow-x-auto rounded-lg border border-[var(--line)]">
@@ -99,7 +93,7 @@ export function ShortTermForecastPanel({ forecasts }: { forecasts: ShortTermFore
             <thead><tr><th>Horizonte</th><th>Proyección mediana</th><th>Persistencia</th><th>Estaciones</th><th>Calidad señal</th></tr></thead>
             <tbody>{summaries.map((row) => <tr key={row.horizon}>
               <td className="font-medium">{LABELS[row.horizon]}</td>
-              <td>{formatValue(row.prediction)} µg/m³ <span className="text-[var(--muted)]">({formatValue(row.lower)}–{formatValue(row.upper)})</span></td>
+              <td>{formatValue(row.prediction)} µg/m³</td>
               <td>{formatValue(row.persistence)} µg/m³</td>
               <td>{row.stations}</td>
               <td>{row.quality == null ? "—" : `${formatValue(row.quality, 0)} / 100`}</td>
@@ -113,7 +107,7 @@ export function ShortTermForecastPanel({ forecasts }: { forecasts: ShortTermFore
         {summaries.some((row) => row.evaluation) && <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[9px] text-[var(--muted)]">
           {summaries.filter((row) => row.evaluation).map((row) => <span key={`eval-${row.horizon}`}>{LABELS[row.horizon]} · MAE {formatValue(row.evaluation!.mae, 2)} vs persistencia {row.evaluation!.persistenceMae == null ? "—" : formatValue(row.evaluation!.persistenceMae, 2)} · n={row.evaluation!.samples}</span>)}
         </div>}
-        <p className="mt-3 border-t border-[var(--line)] pt-3 text-[9px] leading-4 text-[var(--muted)]">Los intervalos y el indicador de calidad son heurísticos, no probabilidades calibradas. La tendencia puede no superar persistencia; los horizontes Ridge entrenados se publican aparte.</p>
+        <p className="mt-3 border-t border-[var(--line)] pt-3 text-[9px] leading-4 text-[var(--muted)]">No se publican intervalos de incertidumbre porque no hay calibración probabilística. El indicador de calidad es una puntuación heurística, no una probabilidad. La tendencia puede no superar persistencia; los horizontes Ridge entrenados se publican aparte.</p>
       </>}
     </div>
   </section>;
