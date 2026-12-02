@@ -67,8 +67,10 @@ def get_db_session():
 
 
 def init_db():
-    """Initializes tables and seeds canonical variables."""
-    Base.metadata.create_all(bind=engine)
+    """Optionally create a local development schema, then seed canonical variables."""
+    auto_create = os.getenv("DEEPCLIMATE_AUTO_CREATE_SCHEMA", "false").strip().lower() in {"1", "true", "yes", "on"}
+    if auto_create:
+        Base.metadata.create_all(bind=engine)
     seed_canonical_variables()
 
 
