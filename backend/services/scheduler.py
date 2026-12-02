@@ -217,7 +217,7 @@ async def periodic_worker(
             )
         except asyncio.CancelledError:
             try:
-                await task
+                await asyncio.shield(task)
             except Exception:
                 logger.exception("Scheduled job failed while application was shutting down source=%s", source_id)
             state.status = "stopped"
