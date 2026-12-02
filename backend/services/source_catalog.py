@@ -5,7 +5,7 @@ import os
 from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
-from backend.agent.decision import JevDecisionEngine
+from backend.agent.decision import INGESTION_SOURCE_FLAGS, JevDecisionEngine
 from backend.database.models import IngestionRun, RegionalDatum, SourceRun
 
 
@@ -100,6 +100,24 @@ CATALOG = [
         "latency": "Archivo histórico con aproximadamente 1 día de retraso; no se trata como radar operativo en vivo",
         "license": "CC BY 4.0 · atribución IDEAM",
         "integration": "metadata_only",
+    },
+    {
+        "id": "ideam_socrata",
+        "name": "IDEAM · estaciones hidrometeorológicas en datos.gov.co",
+        "category": "observation_candidate",
+        "url": "https://www.datos.gov.co/d/57sv-p2fu",
+        "variables": ["precipitación", "temperatura", "humedad", "viento y otros sensores publicados"],
+        "temporal_resolution": "Variable por sensor; inspección pública encontró registros de 10 min",
+        "spatial_resolution": "Punto de estación reportado por el dataset",
+        "update_frequency": "Dataset público; no programado para ingesta",
+        "latency": "Los últimos registros visibles varían por estación y canal de transmisión",
+        "license": "El catálogo Socrata declara CC BY-SA 4.0; verificar condiciones antes de redistribuir",
+        "integration": "not_integrated",
+        "limitation": (
+            "Se confirmó un esquema con código de estación y sensor, hora de observación, valor, ubicación, "
+            "descripción y unidad; el campo temporal no declara zona horaria ni estado de validación. "
+            "Se conserva como candidato hasta verificar esos contratos para cada variable."
+        ),
     },
     {
         "id": "copernicus_cds",
@@ -209,9 +227,15 @@ def get_source_catalog(db: Session) -> dict:
         run_key = "ideam_radar" if item["id"] == "ideam_radar" else item["id"]
         run = latest_runs.get(run_key)
         if item["integration"] in {"ingested", "metadata_only"}:
-            result["status"] = "scheduled"
-            if run:
+            flag = INGESTION_SOURCE_FLAGS.get(item["id"])
+            enabled = True
+            if flag:
+                enabled = os.getenv(flag, "true").strip().lower() not in {"0", "false", "no", "off"}
+            result["enabled"] = enabled
+            result["status"] = "scheduled" if enabled else "disabled"
+            if run and enabled:
                 result["status"] = "error" if run.status == "failed" else run.status
+            if run:
                 result["last_run"] = run.to_dict()
         elif item["integration"] == "visualization_only":
             result["status"] = "available"

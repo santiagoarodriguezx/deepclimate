@@ -25,6 +25,7 @@ INGESTION_SOURCE_FLAGS = {
     "open_meteo": "OPEN_METEO_SYNC_ENABLED",
     "nasa_power": "NASA_POWER_SYNC_ENABLED",
     "ideam_radar": "IDEAM_RADAR_CATALOG_ENABLED",
+    "model_forecasts": "SIATA_FORECASTS_ENABLED",
 }
 
 
