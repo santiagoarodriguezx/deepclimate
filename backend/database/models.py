@@ -191,9 +191,11 @@ class ModelRun(Base):
 
     def to_dict(self, include_artifact: bool = False):
         import json
+        artifact = json.loads(self.artifact_json or "{}")
         result = {
             "id": self.id,
             "model_name": self.model_name,
+            "model_version": artifact.get("model_version"),
             "station_id": self.station_id,
             "variable_id": self.variable_id,
             "horizon_hours": self.horizon_hours,
@@ -202,10 +204,13 @@ class ModelRun(Base):
             "validation_points": self.validation_points,
             "train_start": self.train_start.isoformat() if self.train_start else None,
             "train_end": self.train_end.isoformat() if self.train_end else None,
+            "training_window_hours": artifact.get("training_window_hours"),
+            "features": artifact.get("features", []),
+            "validation_method": artifact.get("validation_method"),
             "metrics": json.loads(self.metrics_json),
         }
         if include_artifact:
-            result["artifact"] = json.loads(self.artifact_json)
+            result["artifact"] = artifact
         return result
 
 
