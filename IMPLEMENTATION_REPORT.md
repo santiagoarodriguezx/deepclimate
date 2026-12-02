@@ -93,7 +93,7 @@ No se incluyen comandos de tests en esta entrega porque el usuario indicó que n
 
 ## Historial Git
 
-La integración principal se hizo mediante PR #1 y merge commit en `main`. Las correcciones operativas están separadas en `fix/scheduler-due-calculation`, sin squash ni reescritura de historial; el PR de seguimiento se registra al integrarlo. La rama de respaldo `wip/rediseno-oct` (`3cef039`) permanece intacta.
+La integración principal se hizo mediante PR #1 y merge commit en `main`. Las correcciones operativas están separadas en `fix/scheduler-due-calculation` y se tramitan mediante [PR #2](https://github.com/santiagoarodriguezx/deepclimate/pull/2), sin squash ni reescritura de historial. La rama de respaldo `wip/rediseno-oct` (`3cef039`) permanece intacta.
 
 Los hashes de implementación están agrupados por fase; los follow-ups del scheduler y de salud aparecen en sus fases, y los documentos de cierre en fase 12. Los tres commits marcados en fase 8 son históricos y preceden a la instrucción actual de no ejecutar tests.
 
