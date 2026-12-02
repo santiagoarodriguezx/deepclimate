@@ -17,7 +17,12 @@ import time
 import xlrd
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
-from backend.agent.decision import JevDecisionEngine, persist_decision
+from backend.agent.decision import (
+    JevDecisionEngine,
+    decision_run_metadata,
+    ingestion_failure_count,
+    persist_decision,
+)
 from backend.database.connection import get_db
 from backend.database.models import IngestionRun, SourceRun
 from backend.database.repository import EnvironmentalRepository
@@ -343,8 +348,12 @@ def run_historical_backfill(
     """
     started = datetime.datetime.utcnow()
     timer = time.monotonic()
-    decision = JevDecisionEngine().decide_ingestion("siata_historical", enabled=True, due=True)
-    persist_decision(db, decision)
+    decision = JevDecisionEngine().decide_ingestion(
+        "siata_historical", due=True,
+        failure_count=ingestion_failure_count(db, "siata_historical"),
+    )
+    decision_record = persist_decision(db, decision)
+    policy_metadata = decision_run_metadata(decision, decision_record)
     db.commit()
 
     if not decision.allowed:
@@ -356,7 +365,7 @@ def run_historical_backfill(
             records_count=0,
             latency_ms=int((time.monotonic() - timer) * 1000),
             error_message=decision.reason,
-            metadata_json=json.dumps({"policy": decision.evidence}, ensure_ascii=False),
+            metadata_json=json.dumps({"policy": policy_metadata}, ensure_ascii=False),
         )
         db.add(run)
         db.commit()
@@ -407,6 +416,7 @@ def run_historical_backfill(
         elif errors:
             error_message = "; ".join(item["error"] for item in errors)[:1000]
         metadata = {
+            "policy": policy_metadata,
             "archives_discovered": len(archives),
             "archives_pending_before_run": len(pending),
             "archives_selected": selected,
