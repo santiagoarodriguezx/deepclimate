@@ -135,6 +135,16 @@ npm ci
 npm run dev
 ```
 
+Para ejecutar el scheduler independiente en otra terminal, desactiva los workers embebidos en el API (`DEEPCLIMATE_EMBEDDED_WORKERS=false`) y ejecuta `uv run python -m backend.scheduler_main`. Un trabajo habilitado también puede dispararse una sola vez con la CLI manual; esta reclama y renueva el mismo lease persistente para no solaparse con el scheduler:
+
+```powershell
+uv run python -m backend.job_runner siata_historical
+uv run python -m backend.job_runner automl
+uv run python -m backend.job_runner model_forecasts
+```
+
+La CLI solo lista trabajos habilitados por sus variables `*_ENABLED`; las decisiones de ingesta siguen respetando la configuración y registran el resultado. El backfill permanece acotado por archivo/hojas según `.env.example`.
+
 Abre `http://127.0.0.1:3000`; FastAPI sirve `/docs` en `http://127.0.0.1:8000/docs`. En desarrollo, el backend crea tablas nuevas al iniciar. Para producción, configura `DEEPCLIMATE_AUTO_CREATE_SCHEMA=false` y aplica las migraciones antes de iniciar los servicios. SIATA y los conectores externos se ejecutan de forma independiente; si una fuente falla, sus errores y reintentos no detienen las demás.
 
 ## Migraciones y backups SQLite
