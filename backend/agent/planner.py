@@ -37,7 +37,9 @@ class QueryPlanner:
 
         # 3. Intent: Correlación / relación entre variables
         if any(w in q for w in ["correlación", "correlacion", "relación", "relacion", "lluvia y pm", "viento y pm"]):
-            st_id = "ITA-CJUS" if target_muni == "Itagüí" else "MED-PJIC"
+            if target_muni:
+                plan.append({"tool": "get_stations", "args": {"municipality": target_muni, "station_type": "air_quality"}})
+            st_id = "__municipality_station__" if target_muni else "MED-PJIC"
             plan.append({"tool": "find_correlations", "args": {"station_id": st_id, "var_a": "rain", "var_b": "PM25", "days": 14}})
             return plan
 
@@ -57,19 +59,16 @@ class QueryPlanner:
 
         # 4. Intent: Pronóstico / predicción
         if any(w in q for w in ["pronóstico", "pronostico", "predecir", "predice", "mañana", "futuro"]):
-            st_id = "ITA-CJUS" if target_muni == "Itagüí" else "MED-PJIC"
+            if target_muni:
+                plan.append({"tool": "get_stations", "args": {"municipality": target_muni, "station_type": "air_quality"}})
+            st_id = "__municipality_station__" if target_muni else "MED-PJIC"
             plan.append({"tool": "forecast_variable", "args": {"station_id": st_id, "variable_id": "PM25", "horizon_hours": 24}})
             return plan
 
         # 5. Intent: Calidad del aire / PM2.5 en un municipio o estación
         if target_muni:
             plan.append({"tool": "get_stations", "args": {"municipality": target_muni, "station_type": "air_quality"}})
-            # We will dynamically chain the primary station
-            st_code = "ITA-CJUS" if target_muni == "Itagüí" else (
-                "ENV-HOSP" if target_muni == "Envigado" else (
-                    "BEL-USBV" if target_muni == "Bello" else "MED-PJIC"
-                )
-            )
+            st_code = "__municipality_station__"
             plan.append({"tool": "get_latest_observation", "args": {"station_id": st_code, "variable_id": "PM25"}})
             plan.append({"tool": "get_time_series", "args": {"station_id": st_code, "variable_id": "PM25", "days": 7, "aggregation": "hour"}})
             plan.append({"tool": "compare_periods", "args": {"station_id": st_code, "variable_id": "PM25", "days_window": 7}})

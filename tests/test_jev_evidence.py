@@ -22,6 +22,25 @@ class JevEvidenceTests(unittest.TestCase):
         self.assertEqual(result["evidence"]["data_freshness"], "No verificada")
         self.assertGreaterEqual(result["evidence"]["execution_time_ms"], 35)
 
+    def test_municipal_query_uses_a_station_from_that_municipality(self):
+        with patch("backend.agent.jev.configured_assistant", return_value=(None, None)):
+            agent = JevAgent(MagicMock())
+            agent.toolkit.get_stations = MagicMock(return_value=[{"id": "SAB-1", "name": "Sabaneta"}])
+            agent.toolkit.get_latest_observation = MagicMock(return_value={"error": "sin datos"})
+            result = agent.process_query("calidad del aire en Sabaneta")
+        agent.toolkit.get_stations.assert_called_once_with(municipality="Sabaneta", station_type="air_quality")
+        agent.toolkit.get_latest_observation.assert_called_once_with(station_id="SAB-1", variable_id="PM25")
+        self.assertIn("sin datos", result["answer"])
+
+    def test_municipal_correlation_without_station_is_explicitly_unavailable(self):
+        with patch("backend.agent.jev.configured_assistant", return_value=(None, None)):
+            agent = JevAgent(MagicMock())
+            agent.toolkit.get_stations = MagicMock(return_value=[])
+            agent.toolkit.find_correlations = MagicMock()
+            result = agent.process_query("correlación en Caldas")
+        agent.toolkit.find_correlations.assert_not_called()
+        self.assertIn("municipio solicitado", result["answer"])
+
 
 if __name__ == "__main__":
     unittest.main()

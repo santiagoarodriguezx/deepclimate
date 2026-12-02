@@ -73,12 +73,24 @@ REGLAS ESTRICTAS:
                 break
 
             tool_name = step["tool"]
-            tool_args = step.get("args", {})
+            tool_args = dict(step.get("args", {}))
             step_count += 1
             tool_call_count += 1
 
             # Dispatch tool call
-            result = self._dispatch_tool(tool_name, tool_args)
+            if tool_args.get("station_id") == "__municipality_station__":
+                stations = tool_results.get("get_stations")
+                station_ids = sorted(
+                    station["id"] for station in stations
+                    if isinstance(station, dict) and station.get("id")
+                ) if isinstance(stations, list) else []
+                if station_ids:
+                    tool_args["station_id"] = station_ids[0]
+                    result = self._dispatch_tool(tool_name, tool_args)
+                else:
+                    result = {"error": "No hay una estación activa de calidad del aire para el municipio solicitado."}
+            else:
+                result = self._dispatch_tool(tool_name, tool_args)
             tool_results[tool_name] = result
 
             tool_execution_log.append({
@@ -273,6 +285,8 @@ REGLAS ESTRICTAS:
         # Case 1: Query about specific municipality / station status (e.g. Itagüí, Medellín)
         if "get_latest_observation" in results:
             obs = results["get_latest_observation"]
+            if obs.get("error"):
+                return f"No se pudo consultar la observación: {obs['error']}"
             st_name = obs.get("station", "la estación")
             val = obs.get("value")
             unit = obs.get("unit", "µg/m³")
@@ -380,6 +394,8 @@ REGLAS ESTRICTAS:
         # Case 3: Correlation analysis
         if "find_correlations" in results:
             corr = results["find_correlations"]
+            if corr.get("error"):
+                return f"No se pudo calcular la correlación: {corr['error']}"
             if corr.get("status") == "insufficient_data":
                 return "**Análisis de relación ambiental:**\n\n" + corr.get("relationship", "Datos insuficientes para establecer correlación.") + f"\n\nObservaciones coincidentes: {corr.get('aligned_points', 0)}; se requieren al menos 10."
             lines = [
@@ -395,6 +411,8 @@ REGLAS ESTRICTAS:
         # Case 4: Forecasting
         if "forecast_variable" in results:
             fc = results["forecast_variable"]
+            if fc.get("error"):
+                return f"No se pudo consultar el pronóstico: {fc['error']}"
             if fc.get("status") != "available" or not fc.get("forecast"):
                 return f"No hay pronóstico disponible: {fc.get('status', 'el modelo no está entrenado')}. Entrena un modelo cuando exista suficiente historial horario validado."
             metric = fc.get("metrics", {})
