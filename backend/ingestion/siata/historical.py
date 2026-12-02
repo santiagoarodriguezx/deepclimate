@@ -24,7 +24,7 @@ from backend.agent.decision import (
     persist_decision,
 )
 from backend.database.connection import get_db
-from backend.database.models import IngestionRun, SourceRun
+from backend.database.models import IngestionRun, SourceRun, Station
 from backend.database.repository import EnvironmentalRepository
 from backend.ingestion.siata.client import SiataClient
 
@@ -168,6 +168,23 @@ class HistoricalLakeManager:
         saved_files = checkpoint_data.get("processed_files", [])
         processed_files = {name for name in saved_files if isinstance(name, str)} if isinstance(saved_files, list) else set()
         total_inserted = int(checkpoint.records_count or 0) if checkpoint else 0
+        unmapped_station_counts = checkpoint_data.get("unmapped_station_counts", {})
+        if not isinstance(unmapped_station_counts, dict):
+            unmapped_station_counts = {}
+        unmapped_station_counts = {
+            str(code): max(0, int(count))
+            for code, count in unmapped_station_counts.items()
+            if isinstance(count, (int, float))
+        }
+
+        stations_by_id = {station_id.upper(): station_id for (station_id,) in db.query(Station.id).all()}
+        stations_by_code = {}
+        for station_id, code in db.query(Station.id, Station.code).filter(Station.code.isnot(None)).all():
+            key = code.strip().upper()
+            if key in stations_by_code and stations_by_code[key] != station_id:
+                stations_by_code[key] = None
+            else:
+                stations_by_code[key] = station_id
 
         # 3. Save raw metadata
         meta = {
@@ -209,6 +226,7 @@ class HistoricalLakeManager:
                     headers = [str(sheet.cell_value(0, c)).strip() for c in range(sheet.ncols)]
                     header_idx = {h: i for i, h in enumerate(headers)}
                     observations_to_insert = []
+                    unmapped_this_file = {}
 
                     for r in range(1, sheet.nrows):
                         st_code = str(sheet.cell_value(r, header_idx.get("NombreEstacion", 0))).strip()
@@ -249,13 +267,21 @@ class HistoricalLakeManager:
                         if not obs_dt:
                             continue
 
+                        station_key = st_code.upper()
+                        station_id = stations_by_id.get(station_key)
+                        if station_id is None:
+                            station_id = stations_by_code.get(station_key)
+                        if station_id is None:
+                            unmapped_this_file[st_code or "[empty]"] = unmapped_this_file.get(st_code or "[empty]", 0) + 1
+                            continue
+
                         # Quality status
                         quality_status = "good"
                         if msfl_code and msfl_code.lower() not in ["null", "0", "ok", ""]:
                             quality_status = "doubtful"
 
                         observations_to_insert.append({
-                            "station_id": st_code,
+                            "station_id": station_id,
                             "variable_id": can_var,
                             "observed_at": obs_dt,
                             "value": num_val,
@@ -268,12 +294,21 @@ class HistoricalLakeManager:
 
                     inserted = repo.bulk_insert_observations(observations_to_insert)
                     total_inserted += inserted
+                    next_unmapped_station_counts = dict(unmapped_station_counts)
+                    for code, count in unmapped_this_file.items():
+                        next_unmapped_station_counts[code] = next_unmapped_station_counts.get(code, 0) + count
+                    if unmapped_this_file:
+                        logger.warning(
+                            "Skipping historical rows without a catalog station archive=%s file=%s rows=%s",
+                            zip_filename, xls_name, sum(unmapped_this_file.values()),
+                        )
                     processed_files.add(xls_name)
                     processed_files_count += 1
                     payload = {
                         "processed_files": sorted(processed_files),
                         "total_files": len(files),
                         "pending_files": [item.filename for item in files if item.filename not in processed_files],
+                        "unmapped_station_counts": next_unmapped_station_counts,
                     }
                     if checkpoint is None:
                         checkpoint = IngestionRun(
@@ -292,6 +327,7 @@ class HistoricalLakeManager:
                         checkpoint.status = "partial"
                         checkpoint.error_message = json.dumps(payload, ensure_ascii=False)
                     db.commit()
+                    unmapped_station_counts = next_unmapped_station_counts
                 except Exception as exc:
                     db.rollback()
                     logger.warning("Could not parse historical sheet file=%s archive=%s", xls_name, zip_filename, exc_info=True)
@@ -305,6 +341,7 @@ class HistoricalLakeManager:
                     "processed_files": sorted(processed_files),
                     "total_files": len(files),
                     "pending_files": pending_files,
+                    "unmapped_station_counts": unmapped_station_counts,
                     "last_error": parse_errors[0],
                 }, ensure_ascii=False)
                 db.commit()
@@ -317,6 +354,7 @@ class HistoricalLakeManager:
                 "processed_files": sorted(processed_files),
                 "total_files": len(files),
                 "pending_files": [],
+                "unmapped_station_counts": unmapped_station_counts,
             }, ensure_ascii=False)
             db.commit()
 
@@ -326,6 +364,8 @@ class HistoricalLakeManager:
             "sha256": sha256_hash,
             "xls_files_parsed": processed_files_count,
             "records_inserted": total_inserted,
+            "unmapped_station_records": sum(unmapped_station_counts.values()),
+            "unmapped_station_counts": unmapped_station_counts,
             "pending_files": pending_files,
             "parse_errors": parse_errors,
             "raw_lake_path": local_zip_path
@@ -411,6 +451,10 @@ def run_historical_backfill(
         else:
             status = "empty" if not manager.last_list_error else "failed"
         completed_archives = sum(result.get("status") == "completed" for result in results)
+        unmapped_station_counts: dict[str, int] = {}
+        for result in results:
+            for code, count in result.get("unmapped_station_counts", {}).items():
+                unmapped_station_counts[code] = unmapped_station_counts.get(code, 0) + int(count)
         if not archives and manager.last_list_error:
             error_message = manager.last_list_error
         elif errors:
@@ -424,6 +468,8 @@ def run_historical_backfill(
             "archives_in_progress": sum(result.get("status") == "partial" for result in results),
             "archives_with_errors": len(errors),
             "records_inserted": total_inserted,
+            "unmapped_station_records": sum(unmapped_station_counts.values()),
+            "unmapped_station_counts": unmapped_station_counts,
             "last_archive": selected[-1] if selected else None,
             "next_archive": pending[completed_archives] if completed_archives < len(pending) else None,
             "parse_errors": [error for result in results for error in result.get("parse_errors", [])][:20],
