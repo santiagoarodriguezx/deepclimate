@@ -108,6 +108,7 @@ class EnvironmentalToolKit:
         Retrieves aggregated historical time series for charts and analysis.
         Aggregation: 'hour' or 'day' to avoid sending excessive raw records.
         """
+        days = min(90, max(1, int(days)))
         now = datetime.datetime.utcnow()
         start = now - datetime.timedelta(days=days)
         points = self.repo.get_time_series(station_id, variable_id, start, now, aggregation=aggregation)

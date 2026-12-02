@@ -251,7 +251,7 @@ def get_correlations(
     station_id: str = Query("MED-PJIC"),
     var_a: str = Query("rain"),
     var_b: str = Query("PM25"),
-    days: int = Query(14),
+    days: int = Query(14, ge=1, le=90),
     db: Session = Depends(get_db_session)
 ):
     toolkit = EnvironmentalToolKit(db)

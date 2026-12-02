@@ -405,7 +405,8 @@ REGLAS ESTRICTAS:
                 corr.get("relationship", ""),
                 f"- Coeficiente de Pearson: **{corr.get('pearson')}**",
                 f"- Coeficiente de Spearman: **{corr.get('spearman')}**",
-                f"- Significancia estadística (p-value): **{corr.get('p_value')}** ({'Significativo' if corr.get('statistically_significant') else 'No concluyente'})",
+                f"- Valor p nominal: **{corr.get('p_value_nominal', corr.get('p_value'))}**; no corrige autocorrelación ni estacionalidad.",
+                f"- {corr.get('significance_note', 'El resultado es descriptivo y no demuestra causalidad.')}",
                 f"*{corr.get('causality_disclaimer')}*"
             ]
             return "\n\n".join(lines)
