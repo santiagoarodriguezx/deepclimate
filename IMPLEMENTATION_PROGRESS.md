@@ -36,6 +36,7 @@ Committed incrementally; each phase records decisions, verification and pending 
 ### Fase 2 — Ingesta y scheduler
 - [x] Scheduler independiente, leases renovables, recuperación de expiración, backfill con checkpoints, procedencia/calidad y catálogo consultable.
 - [x] Reintentos exponenciales con jitter, pacing local por host, `Retry-After`, estado de última ejecución correcta, errores y heartbeat.
+- [x] CLI manual allowlisted para backfill/AutoML/pronósticos, con el mismo lease renovable del scheduler.
 - [ ] No existe token bucket distribuido por proveedor ni fencing de escrituras entre procesos; SQLite debe operar con un scheduler.
 - [ ] IDEAM Socrata se registra como candidato, no se ingiere: el esquema publicado no declara zona horaria ni estado de validación por observación.
 
@@ -73,7 +74,7 @@ Committed incrementally; each phase records decisions, verification and pending 
 - [ ] No ejecutada en esta continuación: tests, typecheck, lint, build, Docker e integraciones. No se activaron ingestas ni se modificó el contenido de la base para completar métricas.
 
 ### Fase 12 — Entrega
-- [ ] `IMPLEMENTATION_REPORT.md` pendiente de redactar al completar los cambios de esta continuación.
+- [x] `IMPLEMENTATION_REPORT.md` registra métricas locales, auditorías, historial agrupado, límites y comandos operativos.
 
 ### Estado de la base local — consulta SQLite de solo lectura
 - Estaciones: 465; observaciones: 7.284.
@@ -86,8 +87,10 @@ Committed incrementally; each phase records decisions, verification and pending 
 - Scheduler/políticas: `935c7a2`, `6ad6655`, `9d314ec`, `25658c3`, `6978b45`, `002daa6`, `d6c87c7`, `ae1dc66`, `7af928a`, `89e16e9`.
 - Jev: `b87cab5`, `f210684`, `0318d41`, `0ef1b65`.
 - Operaciones y fuentes: `5450f02`, `8fad4a0`, `b6af5a8`, `7f1cccc`, `0db59fe`.
+- Ejecución manual y entrega: `2448978`, `c37fc50`, `7854e26`, `5d68f45`.
 - No se agregó, ejecutó ni cambió de nombre ningún test.
 - `frontend/next-env.d.ts` sigue como modificación preexistente del usuario y no se incluyó en commits.
+- Historial desde `wip/rediseno-oct`: 111 commits después del commit del informe; el cierre de este archivo añade el siguiente commit documental.
 
 ## Decisions log
 
