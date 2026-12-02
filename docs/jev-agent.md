@@ -1,0 +1,34 @@
+# Jev agent
+
+Jev combines an intent planner, typed environmental tools, and a deterministic policy engine. Tool results provide the evidence. The optional language model rewrites that evidence into prose; it cannot create a measurement, select a source result that was not returned, or promote a candidate model.
+
+```mermaid
+sequenceDiagram
+  actor User
+  participant Proxy as Next.js authenticated proxy
+  participant Agent as Jev planner / executor
+  participant Tools as Typed environmental tools
+  participant DB as Project database
+  participant LLM as Optional remote explainer
+  User->>Proxy: Question
+  Proxy->>Agent: Authenticated, bounded request
+  Agent->>Tools: Read-only evidence queries
+  Tools->>DB: Read station, source, model, event data
+  DB-->>Tools: Persisted evidence
+  Tools-->>Agent: Typed results and diagnostics
+  Agent->>DB: Persist policy/decision and provider-run metadata
+  opt A remote explainer is configured
+    Agent->>LLM: User question + evidence summary
+    LLM-->>Agent: Explanation
+  end
+  Agent-->>Proxy: Evidence-grounded answer
+  Proxy-->>User: JSON response
+```
+
+The planner handles source freshness, training eligibility, station and regional forecasts, event/anomaly summaries, and descriptive correlations. Read-only tool limits bound station history requests. Ingestion and model-promotion decisions are made by `JevDecisionEngine` and persisted as audit records. A configured language model is not itself the policy authority.
+
+## Provider behavior
+
+NVIDIA NIM is preferred when `NVIDIA_API_KEY` is configured; OpenRouter is the alternate remote explanation provider. Without either, Jev returns a deterministic summary. The question and a compact evidence summary leave the deployment when remote explanation runs; do not submit sensitive personal information. Actual provider calls record provider/model/domain, status, latency and bounded request/response metadata in source-run history. API responses expose only safe metadata and length information.
+
+No Typesafe integration is enabled because this checkout does not contain a verified endpoint, SDK, or message contract. NVIDIA weather models with incompatible input domains are not used to claim local forecasts for Medellín. See [security](security.md) for the access boundary.
