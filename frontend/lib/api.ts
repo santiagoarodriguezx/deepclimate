@@ -2,7 +2,7 @@ import { z } from "zod";
 import type {
   AgentAnswer, AutomaticForecasts, ClustersResponse, EnvironmentalEvent, Freshness, GibsLayers, Health, JevDecision,
   DashboardSnapshot, ModelRun, Observation, RegionalForecast, RegionalHistory, SourceCatalog, SpatialAnomaliesResponse, Station,
-  TemporalAnomaliesResponse, TimeSeries, TrainingEligibility,
+  SchedulerStatus, TemporalAnomaliesResponse, TimeSeries, TrainingEligibility,
 } from "@/lib/types";
 
 const stationSchema = z.object({
@@ -43,6 +43,7 @@ export const getEvents = () => api<EnvironmentalEvent[]>("/api/events");
 export const getHealth = () => api<Health>("/api/health");
 export const getDashboard = () => api<DashboardSnapshot>("/api/dashboard");
 export const getSources = () => api<SourceCatalog>("/api/sources");
+export const getSchedulerStatus = () => api<SchedulerStatus>("/api/scheduler/status");
 export const getGibsLayers = () => api<GibsLayers>("/api/sources/gibs");
 export const getJevDecisions = (limit = 30) => api<{
   engine: string; external_provider: SourceCatalog["decision_provider"]; decisions: JevDecision[];

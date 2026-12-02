@@ -276,6 +276,7 @@ export type Source = {
   license: string;
   integration: string;
   status: string;
+  enabled?: boolean;
   limitation?: string;
   last_run: SourceRun | null;
   availability_scan?: SourceRun | null;
@@ -294,6 +295,30 @@ export type SourceCatalog = {
   checked_at: string;
   sources: Source[];
   decision_provider: { provider: string; status: string; reason: string; fallback: string };
+};
+
+export type SchedulerWorker = {
+  source_id: string;
+  interval_seconds: number;
+  active_lease: boolean;
+  lease: { owner_id: string; locked_until: string | null; updated_at: string | null } | null;
+  last_run: SourceRun | null;
+  last_successful_run: SourceRun | null;
+  process: {
+    status: string;
+    failures: number;
+    runs: number;
+    last_status: string | null;
+    last_error: string | null;
+    next_due_at: string | null;
+  } | null;
+};
+
+export type SchedulerStatus = {
+  generated_at: string;
+  process_owner: string;
+  embedded_workers: boolean;
+  workers: SchedulerWorker[];
 };
 
 export type JevDecision = {

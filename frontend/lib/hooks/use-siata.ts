@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   getAnomalies, getAutomaticForecasts, getClusters, getDashboard, getEvents, getFreshness, getGibsLayers, getHealth,
   getJevDecisions, getLatest, getRegionalForecast, getRegionalHistory, getRuns, getSeries, getSources, getStations,
-  getTemporalAnomalies, getTrainingEligibility,
+  getSchedulerStatus, getTemporalAnomalies, getTrainingEligibility,
 } from "@/lib/api";
 
 export function useDashboard() {
@@ -34,6 +34,9 @@ export function useHealth() {
 }
 export function useSources() {
   return useQuery({ queryKey: ["sources"], queryFn: getSources, staleTime: 30_000, refetchInterval: 60_000 });
+}
+export function useSchedulerStatus() {
+  return useQuery({ queryKey: ["scheduler-status"], queryFn: getSchedulerStatus, staleTime: 15_000, refetchInterval: 30_000 });
 }
 export function useGibsLayers() {
   return useQuery({ queryKey: ["gibs-layers"], queryFn: getGibsLayers, staleTime: 10 * 60_000 });
