@@ -23,6 +23,7 @@ from backend.services.scheduler import build_scheduler_status
 from backend.services.source_catalog import get_source_catalog
 from backend.services.gibs import get_gibs_layers
 from backend.services.provenance import gridded_provenance
+from backend.api.security import require_agent_access
 
 router = APIRouter(prefix="/api")
 
@@ -255,7 +256,7 @@ def get_clusters(db: Session = Depends(get_db_session)):
     return toolkit.clustering_engine.cluster_stations(features)
 
 
-@router.post("/agent/query")
+@router.post("/agent/query", dependencies=[Depends(require_agent_access)])
 def ask_jev(request: QueryRequest, db: Session = Depends(get_db_session)):
     """
     Submits an analytical question to Jev.
