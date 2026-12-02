@@ -131,7 +131,7 @@ def run_ingestion_sync(db: Session) -> dict:
                 errors.update({f"{name}.{key}": value for key, value in result.get("errors", {}).items()})
             except Exception as exc:
                 db.rollback()
-                errors[name] = str(exc)
+                errors[name] = f"{type(exc).__name__}: {str(exc)[:500]}"
             finally:
                 adapter.close()
 
