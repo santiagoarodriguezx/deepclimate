@@ -31,6 +31,7 @@ UTC = dt.timezone.utc
 BOGOTA = ZoneInfo("America/Bogota")
 
 POWER_URL = "https://power.larc.nasa.gov/api/temporal/daily/point"
+POWER_TIME_STANDARD = "UTC"
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 IDEAM_S3_URL = "https://s3-radaresideam.s3.us-east-1.amazonaws.com/"
 
@@ -159,6 +160,7 @@ def parse_power_response(
                 "quality_status": "gridded_reanalysis",
                 "metadata_json": json.dumps({
                     "parameter": code,
+                    "time_standard": POWER_TIME_STANDARD,
                     "provider_units": metadata.get(code, {}).get("units"),
                     "provider_long_name": metadata.get(code, {}).get("longname"),
                     "coordinate_method": "median of active geolocated SIATA air-quality stations",
@@ -307,6 +309,7 @@ def _ingest_power(db: Session) -> tuple[int, dict[str, Any]]:
         "latitude": f"{latitude:.5f}",
         "start": start_day.strftime("%Y%m%d"),
         "end": end_day.strftime("%Y%m%d"),
+        "time-standard": POWER_TIME_STANDARD,
         "format": "JSON",
     }
     payload = _get_json(POWER_URL, params)
@@ -321,6 +324,7 @@ def _ingest_power(db: Session) -> tuple[int, dict[str, Any]]:
         "parameters": list(POWER_PARAMETERS),
         "requested_start": start_day.isoformat(),
         "requested_end": end_day.isoformat(),
+        "time_standard": POWER_TIME_STANDARD,
         "anchor": {"latitude": latitude, "longitude": longitude, "station_count": station_count},
         "provider_geometry": payload.get("geometry"),
         "source_note": "POWER meteorological fields are gridded model/reanalysis data; not local station data.",
