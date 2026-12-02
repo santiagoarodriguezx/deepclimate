@@ -8,7 +8,7 @@ import datetime
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
 from backend.database.repository import EnvironmentalRepository
-from backend.database.models import RegionalDatum
+from backend.database.models import ModelRun, RegionalDatum, Station
 from backend.monitoring.freshness import FreshnessMonitor, INVALID_OBSERVATION_QUALITY, is_recent_observation
 from backend.agent.decision import JevDecisionEngine, persist_decision
 from backend.ml.anomalies.temporal import TemporalAnomalyDetector
@@ -16,7 +16,10 @@ from backend.ml.anomalies.spatial import SpatialAnomalyDetector
 from backend.ml.forecasting.predictor import EnvironmentalForecaster
 from backend.ml.correlations.engine import CorrelationEngine
 from backend.ml.clustering.station_clusters import StationClusterEngine
+from backend.services.clustering import build_station_features
 from backend.services.provenance import gridded_provenance, station_provenance
+from backend.services.scheduler import build_scheduler_status
+from backend.services.source_catalog import get_source_catalog
 
 
 class EnvironmentalToolKit:
@@ -378,6 +381,90 @@ class EnvironmentalToolKit:
         """Returns current verified environmental events and alerts detected by the engine."""
         events = self.repo.get_active_events()
         return [e.to_dict() for e in events]
+
+    def get_sources(self) -> Dict[str, Any]:
+        """Return source health without exposing raw connector error payloads."""
+        catalog = get_source_catalog(self.db)
+        fields = (
+            "id", "name", "category", "integration", "status", "update_frequency",
+            "records_stored", "latest_valid_time", "latency", "limitation",
+        )
+        return {
+            "checked_at": catalog.get("checked_at"),
+            "sources": [
+                {key: source[key] for key in fields if key in source}
+                for source in catalog.get("sources", [])
+            ],
+        }
+
+    def get_worker_status(self) -> Dict[str, Any]:
+        """Return operational state without forwarding raw run error messages to Jev."""
+        snapshot = build_scheduler_status(self.db)
+        workers = []
+        for worker in snapshot.get("workers", []):
+            last_run = worker.get("last_run") or {}
+            lease = worker.get("lease") or {}
+            process = worker.get("process") or {}
+            workers.append({
+                "source_id": worker.get("source_id"),
+                "interval_seconds": worker.get("interval_seconds"),
+                "active_lease": worker.get("active_lease", False),
+                "lease_until": lease.get("locked_until"),
+                "process_status": process.get("status"),
+                "last_run_status": last_run.get("status"),
+                "last_run_at": last_run.get("finished_at"),
+                "last_records_count": last_run.get("records_count"),
+            })
+        return {
+            "generated_at": snapshot.get("generated_at"),
+            "embedded_workers": snapshot.get("embedded_workers", False),
+            "workers": workers,
+        }
+
+    def get_model_registry(self, limit: int = 30) -> Dict[str, Any]:
+        """Return recent registered model metadata and validation metrics, without artifacts."""
+        limit = min(50, max(1, int(limit)))
+        rows = self.db.query(ModelRun, Station).outerjoin(
+            Station, Station.id == ModelRun.station_id,
+        ).order_by(ModelRun.trained_at.desc(), ModelRun.id.desc()).limit(limit).all()
+        models = []
+        for run, station in rows:
+            item = run.to_dict()
+            item["station_name"] = station.name if station else None
+            item["municipality"] = station.municipality if station else None
+            models.append(item)
+        return {
+            "status": "available" if models else "insufficient_data",
+            "count": len(models),
+            "models": models,
+        }
+
+    def get_station_clusters(self) -> Dict[str, Any]:
+        """Return compact exploratory cluster summaries for analytical questions."""
+        features, data_diagnostics = build_station_features(self.db)
+        result = self.clustering_engine.cluster_stations(features)
+        groups = [
+            {
+                "cluster_id": group["cluster_id"],
+                "label": group["label"],
+                "station_count": group["station_count"],
+                "avg_pm25": group["avg_pm25"],
+                "feature_means": group["feature_means"],
+            }
+            for group in result.get("clusters", [])
+        ]
+        return {
+            "status": result.get("status"),
+            "reason": result.get("reason"),
+            "n_clusters": result.get("n_clusters", 0),
+            "clusters": groups,
+            "diagnostics": result.get("diagnostics", {}),
+            "data_diagnostics": {
+                key: data_diagnostics[key]
+                for key in ("window_days", "minimum_hourly_points", "active_stations", "eligible_stations")
+                if key in data_diagnostics
+            },
+        }
 
     def get_regional_forecast(self, variable_id: str = "rain_probability", hours: int = 24) -> Dict[str, Any]:
         """Return stored Open-Meteo forecasts with their model-vintage provenance."""

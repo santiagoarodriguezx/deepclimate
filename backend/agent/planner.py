@@ -41,6 +41,26 @@ class QueryPlanner:
             })
             return plan
 
+        if any(word in q for word in ["conector", "conectores", "catálogo", "catalogo", "fuentes de datos", "estado de las fuentes"]):
+            plan.append({"tool": "get_sources", "args": {}})
+            return plan
+
+        if any(word in q for word in ["worker", "workers", "scheduler", "trabajos programados", "tareas programadas"]):
+            plan.append({"tool": "get_worker_status", "args": {}})
+            return plan
+
+        if any(word in q for word in ["clustering", "cluster", "agrupamiento", "agrupamientos", "perfiles de estaciones"]):
+            plan.append({"tool": "get_station_clusters", "args": {}})
+            return plan
+
+        if any(word in q for word in ["registro de modelos", "modelos entrenados", "modelos disponibles", "modelos funcionando", "rendimiento de modelos"]):
+            plan.append({"tool": "get_model_registry", "args": {"limit": 20}})
+            return plan
+
+        if any(word in q for word in ["desactualiz", "frescura", "rezago", "sin datos actualizados", "fuera de línea", "offline", "sin conexión"]):
+            plan.append({"tool": "get_data_freshness", "args": {"variable_id": self._observation_variable(q)}})
+            return plan
+
         # 2. Specific intent: "algo extraño", "anomalías", "resumen valle", "cómo está el valle"
         if any(w in q for w in ["extraño", "anomalía", "anomalia", "atención", "emergencia", "pasa algo", "resumen ambiental"]):
             plan.append({"tool": "get_data_freshness", "args": {"variable_id": "PM25"}})
@@ -114,3 +134,21 @@ class QueryPlanner:
     def _forecast_horizon(query: str) -> int:
         match = re.search(r"\b(24|48|72)\s*(?:h|horas?)\b", query.lower())
         return int(match.group(1)) if match else 24
+
+    @staticmethod
+    def _observation_variable(query: str) -> str:
+        q = query.lower()
+        for variable in ("PM2.5", "PM2,5", "PM25"):
+            if variable.lower() in q:
+                return "PM25"
+        if "pm10" in q:
+            return "PM10"
+        if any(word in q for word in ("lluvia", "llover", "precipit")):
+            return "rain"
+        if "viento" in q:
+            return "wind_speed"
+        if "temperatura" in q:
+            return "temperature"
+        if "humedad" in q:
+            return "humidity"
+        return "PM25"
