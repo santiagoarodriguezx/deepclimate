@@ -204,9 +204,20 @@ CATALOG = [
 
 
 def get_source_catalog(db: Session) -> dict:
-    latest_runs = {}
-    for run in db.query(SourceRun).order_by(desc(SourceRun.finished_at), desc(SourceRun.id)).all():
-        latest_runs.setdefault(run.source_id, run)
+    ranked_runs = db.query(
+        SourceRun.id.label("id"),
+        func.row_number().over(
+            partition_by=SourceRun.source_id,
+            order_by=(desc(SourceRun.finished_at), desc(SourceRun.id)),
+        ).label("rank"),
+    ).subquery()
+    latest_runs = {
+        run.source_id: run
+        for run in db.query(SourceRun)
+        .join(ranked_runs, SourceRun.id == ranked_runs.c.id)
+        .filter(ranked_runs.c.rank == 1)
+        .all()
+    }
     counts = dict(
         db.query(RegionalDatum.source_id, func.count(RegionalDatum.id))
         .group_by(RegionalDatum.source_id).all()
