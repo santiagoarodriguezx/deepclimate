@@ -1,4 +1,3 @@
-import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -9,18 +8,16 @@ class JevEvidenceTests(unittest.TestCase):
     def test_missing_freshness_is_not_reported_as_verified_and_latency_includes_assistant(self):
         assistant = MagicMock()
 
-        def explain(*args):
-            time.sleep(0.04)
-            return "Respuesta", "test-model"
-
-        assistant.explain.side_effect = explain
+        assistant.explain.return_value = ("Respuesta", "test-model")
         assistant.last_execution = None
-        with patch("backend.agent.jev.configured_assistant", return_value=(assistant, "test")):
+        with patch("backend.agent.jev.configured_assistant", return_value=(assistant, "test")), patch(
+            "backend.agent.jev.time.monotonic", side_effect=[10.0, 10.05]
+        ):
             agent = JevAgent(MagicMock())
             agent.planner.plan_query = MagicMock(return_value=[])
             result = agent.process_query("consulta")
         self.assertEqual(result["evidence"]["data_freshness"], "No verificada")
-        self.assertGreaterEqual(result["evidence"]["execution_time_ms"], 35)
+        self.assertGreaterEqual(result["evidence"]["execution_time_ms"], 49)
 
     def test_municipal_query_uses_a_station_from_that_municipality(self):
         with patch("backend.agent.jev.configured_assistant", return_value=(None, None)):
