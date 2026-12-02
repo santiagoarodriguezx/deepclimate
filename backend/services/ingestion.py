@@ -32,6 +32,20 @@ def run_scheduled_discovery_job() -> dict:
         decision = JevDecisionEngine().decide_ingestion("siata_discovery", enabled=True, due=True)
         persist_decision(db, decision)
         db.commit()
+        if not decision.allowed:
+            run = SourceRun(
+                source_id="siata_discovery",
+                started_at=started,
+                finished_at=datetime.datetime.utcnow(),
+                status="skipped",
+                records_count=0,
+                latency_ms=int((time.monotonic() - timer) * 1000),
+                error_message=decision.reason,
+                metadata_json=json.dumps({"policy": decision.evidence}, ensure_ascii=False),
+            )
+            db.add(run)
+            db.commit()
+            return run.to_dict()
         discovery = SiataDiscovery(timeout=4.0)
         try:
             catalog = discovery.scan_sources()
@@ -79,6 +93,20 @@ def run_ingestion_sync(db: Session) -> dict:
         decision = JevDecisionEngine().decide_ingestion("siata", enabled=True, due=True)
         persist_decision(db, decision)
         db.commit()
+        if not decision.allowed:
+            run = SourceRun(
+                source_id="siata",
+                started_at=started,
+                finished_at=datetime.datetime.utcnow(),
+                status="skipped",
+                records_count=0,
+                latency_ms=int((time.monotonic() - timer) * 1000),
+                error_message=decision.reason,
+                metadata_json=json.dumps({"policy": decision.evidence}, ensure_ascii=False),
+            )
+            db.add(run)
+            db.commit()
+            return {"status": "skipped", "reason": decision.reason}
         run = SourceRun(
             source_id="siata",
             started_at=started,
