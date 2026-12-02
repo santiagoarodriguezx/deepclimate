@@ -30,4 +30,4 @@ flowchart LR
 
 ## Runtime limits
 
-SQLite and database leases prevent ordinary duplicate work, but they do not turn this setup into a highly available multi-writer service. Worker threads cannot be forcibly stopped at arbitrary points; a process that loses its lease must finish or cooperatively stop before local retry. Cross-process fencing for side effects remains a deployment limitation. See [scheduler](scheduler.md) and [deployment](deployment.md).
+Database commits from scheduler and manual jobs are fenced by a conditional lease-owner update in the same transaction as the job data. SQLite and leases still do not turn this setup into a highly available multi-writer service: worker threads cannot be forcibly stopped at arbitrary points, external/filesystem effects are not fenced, and provider rate budgets are process-local. Keep one scheduler with SQLite. See [scheduler](scheduler.md) and [deployment](deployment.md).

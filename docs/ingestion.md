@@ -25,6 +25,6 @@ Raw files and the SQLite database live under `data/`, which is ignored by Git. P
 
 ## Regional connectors
 
-Open-Meteo forecast vintages and NASA POWER daily analyses are stored as regional records. NASA POWER requests explicitly select `time-standard=UTC`; each daily valid time represents midnight UTC at the start of that UTC date, and the selected time standard is retained in record and run metadata. The latest provider response does not overwrite the time meaning of older records: valid time and issue/fetch time remain distinct. IDEAM integration stores a delayed archive index only. GIBS is a browser tile service, not an ingestion adapter.
+Open-Meteo forecast vintages and NASA POWER daily analyses are stored as regional records. NASA POWER requests explicitly select `time-standard=UTC`, supported by its [official Daily API](https://power.larc.nasa.gov/docs/services/api/temporal/daily/); each daily valid time represents midnight UTC at the start of that UTC date, and the selected time standard is retained in record and run metadata. The latest provider response does not overwrite the time meaning of older records: valid time and issue/fetch time remain distinct. IDEAM integration stores a delayed archive index only. GIBS is a browser tile service, not an ingestion adapter.
 
 See [data sources](data-sources.md), [quality](data-quality.md), and [scheduler](scheduler.md) for provider limits and operating details.

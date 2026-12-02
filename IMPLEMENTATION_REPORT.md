@@ -1,6 +1,6 @@
 # DeepClimate — informe de implementación
 
-Fecha de corte: 2026-12-02. Rama: `feat/deepclimate-production`. Base de comparación: `wip/rediseno-oct` (`3cef039`). El informe resume los 110 commits de implementación ya existentes al redactarlo; el commit de este informe y el cierre del progreso se registran después.
+Fecha de corte: 2026-12-02. Rama: `feat/deepclimate-production`. Base de comparación: `wip/rediseno-oct` (`3cef039`). Este cierre registra 115 commits desde la base de respaldo, incluido el commit documental que lo acompaña.
 
 ## Resumen ejecutivo
 
@@ -50,7 +50,7 @@ La inspección externa de solo lectura confirmó que [IDEAM publica series obser
 |---|---|
 | 0. Protección, dependencias y secretos | Rama/backup, auditorías y revisión inicial completados; no hubo rotación de credenciales. |
 | 1. Frontend | Implementado; checks finales no ejecutados por solicitud del usuario. |
-| 2. Ingesta y scheduler | Implementados; falta fencing distribuido y límite de cuota compartido entre procesos. |
+| 2. Ingesta y scheduler | Commits de base de datos cercados por propiedad del lease; pacing por proveedor local al proceso y efectos externos no cercados. |
 | 3. Machine learning | Requisitos y gates implementados; no hay datos suficientes/modelos en la base para pronósticos válidos. |
 | 4. Jev | Política, herramientas, proxy y trazabilidad implementados; autenticación compartida y límites locales. Prioridad y expiración de políticas no tienen semántica operativa para autorizaciones de ejecución inmediata. |
 | 5. Anomalías, clustering y correlaciones | Implementados con límites estadísticos explicitados. |
@@ -68,7 +68,8 @@ La inspección externa de solo lectura confirmó que [IDEAM publica series obser
 - No hay `model_runs`, nowcasts persistidos ni pronósticos de estación válidos. La serie disponible no autoriza a reducir requisitos ni a inventar resultados.
 - La incertidumbre de los pronósticos no está calibrada. No se publican bandas como intervalos de confianza.
 - El timestamp del dataset Socrata IDEAM no aclara zona horaria/calidad; DHIME documenta el canal para series con controles de calidad.
-- Los reintentos y pacing del cliente están limitados al proceso. No coordinan cuotas globales si API/scheduler se ejecutan como procesos distintos. El scheduler también carece de fencing de escrituras ante pérdida de lease durante un trabajo en hilo; manténgase una sola instancia con SQLite.
+- Los commits en base de datos de jobs del scheduler y de la CLI manual validan y extienden su lease en la misma transacción. El fencing no detiene el hilo ni revierte llamadas externas o efectos de archivos ya iniciados. El pacing tampoco coordina cuotas globales entre procesos; manténgase un solo scheduler con SQLite.
+- NASA POWER Daily solicita UTC de forma explícita y guarda el estándar temporal tanto por fila como por ejecución; su [contrato oficial](https://power.larc.nasa.gov/docs/services/api/temporal/daily/) confirma `time-standard=UTC`.
 - El acceso de Jev usa credenciales Basic compartidas, sin identidad individual ni MFA; los rate limits locales no coordinan instancias. En exposición de red se requiere proxy HTTPS y limitación de solicitudes en el gateway.
 - La rotación de claves, las llamadas remotas, la restauración aislada, la prueba de contenedores y las métricas de rendimiento requieren operación/configuración externa y no se declararon realizadas.
 - `frontend/next-env.d.ts` conserva una modificación local preexistente del usuario y quedó fuera de los commits.
@@ -88,15 +89,15 @@ No se incluyen comandos de tests en esta entrega porque el usuario indicó que n
 
 ## Historial Git
 
-Rama de respaldo: `wip/rediseno-oct` (`3cef039`). Rama de implementación: `feat/deepclimate-production`. Antes de registrar este informe había 110 commits desde la base de respaldo. No se reescribió el historial ni se hizo squash.
+Rama de respaldo: `wip/rediseno-oct` (`3cef039`). Rama de implementación: `feat/deepclimate-production`. Este informe refleja 115 commits desde la base de respaldo. No se reescribió el historial ni se hizo squash.
 
-Los hashes de los 110 commits de implementación están agrupados por fase; algunos documentos de cierre quedan en fase 12. Los tres commits marcados en fase 8 son históricos y preceden a la instrucción actual de no ejecutar tests.
+Los hashes de implementación están agrupados por fase; los dos cambios más recientes aparecen en fase 2 y los documentos de cierre en fase 12. Los tres commits marcados en fase 8 son históricos y preceden a la instrucción actual de no ejecutar tests.
 
 | Fase | Cambios | Hashes |
 |---|---|---|
 | 0 | Protección del checkout y dependencias | `d32c7e4`, `9f69b2e` |
 | 1 | Recuperación y páginas frontend | `b7995da`, `152ee74`, `b348a4e`, `3ecc4a6`, `19c7360`, `1aa9e30`, `d899455`, `e501f8f`, `8a87993`, `881eba0`, `e905749`, `e148f68`, `60efd5a`, `a34d434` |
-| 2 | Ingesta, scheduler, leases, fuentes y backfill | `178c1b0`, `12a7fed`, `de96a6e`, `4e71d26`, `c0ec343`, `6f09e83`, `ce2f03f`, `42050e9`, `eb6e30d`, `60bc8f8`, `9fcd8fc`, `935c7a2`, `9d314ec`, `5450f02`, `89e16e9`, `002daa6`, `ae1dc66`, `7f1cccc`, `2448978` |
+| 2 | Ingesta, scheduler, leases, fuentes y backfill | `178c1b0`, `12a7fed`, `de96a6e`, `4e71d26`, `c0ec343`, `6f09e83`, `ce2f03f`, `42050e9`, `eb6e30d`, `60bc8f8`, `9fcd8fc`, `935c7a2`, `9d314ec`, `5450f02`, `89e16e9`, `002daa6`, `ae1dc66`, `7f1cccc`, `2448978`, `e11e542`, `8716df1` |
 | 3 | ML, elegibilidad, horizonte y validación | `251f299`, `e6085a0`, `556809f`, `e334877`, `c97fba3`, `b4e20f7`, `d10394b`, `56b7d51`, `696e4d8`, `00cab50` |
 | 4 | Jev, decisiones, seguridad y trazabilidad | `197131f`, `142f15a`, `1430b03`, `badbbf8`, `6ad6655`, `b87cab5`, `f210684`, `0318d41` |
 | 5 | Alertas, anomalías, clustering y correlaciones | `5797bbf`, `7cb4c5f`, `55bd942`, `2359974` |

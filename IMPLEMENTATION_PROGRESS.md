@@ -37,7 +37,8 @@ Committed incrementally; each phase records decisions, verification and pending 
 - [x] Scheduler independiente, leases renovables, recuperación de expiración, backfill con checkpoints, procedencia/calidad y catálogo consultable.
 - [x] Reintentos exponenciales con jitter, pacing local por host, `Retry-After`, estado de última ejecución correcta, errores y heartbeat.
 - [x] CLI manual allowlisted para backfill/AutoML/pronósticos, con el mismo lease renovable del scheduler.
-- [ ] No existe token bucket distribuido por proveedor ni fencing de escrituras entre procesos; SQLite debe operar con un scheduler.
+- [x] Commits de jobs scheduler/manual protegidos por fence condicional del lease dentro de la transacción.
+- [ ] El pacing/cuota por proveedor sigue siendo local al proceso; mantener un scheduler con SQLite.
 - [ ] IDEAM Socrata se registra como candidato, no se ingiere: el esquema publicado no declara zona horaria ni estado de validación por observación.
 
 ### Fase 3 — ML
@@ -148,9 +149,9 @@ Committed incrementally; each phase records decisions, verification and pending 
 - This is shared Basic authentication, not individual accounts or MFA. HTTPS and
   proxy-level rate limiting are required outside loopback; in-process limits do
   not coordinate instances. The new access flow has not been validated.
-- No tests were added or executed in this continuation, as requested. The
-  broader implementation, including fencing,
-  calibrated uncertainty, migrations and deployment readiness, remains open.
+- At the time of this entry, lease fencing, calibrated uncertainty, migrations
+  and deployment readiness remained open; later continuation entries record
+  the migration and database-commit fencing work.
 
 ## Continuation — 2026-12-02
 
@@ -161,3 +162,9 @@ Committed incrementally; each phase records decisions, verification and pending 
   and deduplicated using the observation uniqueness key, avoiding trusting older
   archive-level completion records that did not prove full processing.
 - No tests were added or run, per user instruction.
+
+## Continuación — cierre de temporalidad y fencing — 2026-12-02
+
+- `e11e542`: NASA POWER Daily solicita `time-standard=UTC` de forma explícita y conserva el estándar en metadatos de ejecución y filas. El endpoint oficial confirma este parámetro; las fechas diarias guardadas representan medianoche UTC del día válido.
+- `8716df1`: los commits de cada sesión abierta dentro de jobs programados o manuales validan y extienden condicionalmente el lease antes del commit. La actualización del lease queda en la misma transacción que los resultados, así un worker cuya propiedad venció no confirma escrituras de base de datos tras el takeover.
+- El fencing no puede detener hilos bloqueados ni cubrir efectos fuera de la base (por ejemplo, una descarga ya iniciada); tampoco coordina cuotas externas entre procesos. No se ejecutaron pruebas ni validaciones de código, por instrucción del usuario.
