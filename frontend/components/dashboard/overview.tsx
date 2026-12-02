@@ -1,9 +1,8 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Activity, Droplets, Gauge, Thermometer, Wind, type LucideIcon } from "lucide-react";
 import { useDashboard } from "@/lib/hooks/use-siata";
-import type { DashboardSnapshot, ForecastRun, Observation, RegionalForecast, Source } from "@/lib/types";
+import type { DashboardSnapshot, Observation, RegionalForecast, Source } from "@/lib/types";
 import { formatDate, formatValue, humanLag, isRecent, parseUtcDate } from "@/lib/utils";
 import { PageHeading } from "@/components/dashboard/page-heading";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -11,10 +10,11 @@ import { Badge } from "@/components/ui/badge";
 import { ErrorState, LoadingState } from "@/components/ui/states";
 import { RegionalForecastChart } from "@/components/charts/time-series-chart";
 import { MapLoader } from "@/components/stations/map-loader";
+import { ExecutiveBriefPanel } from "@/components/dashboard/executive-brief";
+import { ShortTermForecastPanel } from "@/components/dashboard/short-term-forecast-panel";
+import { PrecipitationProbabilities } from "@/components/dashboard/precipitation-probabilities";
 
 const INVALID_QUALITY = new Set(["unvalidated_unit", "retrieval_timestamp", "extreme_value", "doubtful", "unvalidated"]);
-const HORIZONS = [24, 48, 72] as const;
-
 export function Overview() {
   const query = useDashboard();
   if (query.isLoading) return <LoadingState label="Consolidando datos de estaciones y proveedores" />;
@@ -27,76 +27,68 @@ export function Overview() {
   const pm25 = current("PM25");
   const pm10 = current("PM10");
   const ozone = current("O3");
-  const nitrogenDioxide = current("NO2");
   const temperature = current("temperature");
   const humidity = current("humidity");
   const wind = current("wind_speed");
-  const windDirection = current("wind_direction");
-  const pressure = current("pressure");
   const average = (rows: Observation[]) => rows.length ? rows.reduce((sum, row) => sum + row.value, 0) / rows.length : null;
   const displayStations = data.stations.filter((station) => station.latitude != null && station.longitude != null);
   const regionalRain = data.regional_forecasts.rain_probability;
-  const regionalTemperature = data.regional_forecasts.temperature;
-  const regionalRainAmount = data.regional_forecasts.rain;
   const forecastSource = data.sources.sources.find((source) => source.id === "open_meteo");
-  const forecastRows = data.model_forecasts.filter((row) => row.variable_id === "PM25");
-  const forecastWorker = data.sources.sources.find((source) => source.id === "model_forecasts");
   const latestModel = data.models.find((model) => model.variable_id === "PM25");
   const sourceFailures = data.sources.sources.filter((source) => source.status === "error").length;
+  const headlineMetrics = [
+    { label: "PM2.5", value: average(pm25), unit: "µg/m³", stations: pm25.length, color: "#47c6dc" },
+    { label: "PM10", value: average(pm10), unit: "µg/m³", stations: pm10.length, color: "#78d0a6" },
+    { label: "Temperatura", value: average(temperature), unit: "°C", stations: temperature.length, color: "#f0b35c" },
+    { label: "Humedad", value: average(humidity), unit: "%", stations: humidity.length, color: "#76aef1" },
+    { label: "Ozono", value: average(ozone), unit: "µg/m³", stations: ozone.length, color: "#bf9cf4" },
+    { label: "Viento", value: average(wind), unit: "m/s", stations: wind.length, color: "#87cddd" },
+  ].filter((item) => item.value != null);
 
   return <motion.div initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .25 }}>
     <PageHeading
       eyebrow="DEEPCLIMATE · VALLE DE ABURRÁ"
-      title="Panorama ambiental unificado"
-      description="Observaciones SIATA, productos regionales, modelos y estado de las fuentes en una sola lectura automática."
+      title="El clima, en contexto."
+      description="Señales actuales, evolución y pronóstico del Valle de Aburrá. Observaciones y modelos conservan su procedencia."
       action={<span className="text-xs text-[var(--muted)]">Actualizado {formatDate(data.generated_at)}</span>}
     />
 
-    <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-7" aria-label="Condiciones ambientales observadas">
-      <Metric label="PM2.5" value={average(pm25)} unit="µg/m³" count={pm25.length} icon={Gauge} />
-      <Metric label="PM10" value={average(pm10)} unit="µg/m³" count={pm10.length} icon={Activity} />
-      <Metric label="Ozono" value={average(ozone)} unit="µg/m³" count={ozone.length} icon={Activity} />
-      <Metric label="NO₂" value={average(nitrogenDioxide)} unit="µg/m³" count={nitrogenDioxide.length} icon={Activity} />
-      <Metric label="Temperatura" value={average(temperature)} unit="°C" count={temperature.length} icon={Thermometer} />
-      <Metric label="Humedad relativa" value={average(humidity)} unit="%" count={humidity.length} icon={Droplets} />
-      <Metric label="Viento" value={average(wind)} unit="m/s" count={wind.length} icon={Wind} />
-      <Metric label="Dirección del viento" value={circularMeanDegrees(windDirection)} unit="°" count={windDirection.length} icon={Wind} />
-      <Metric label="Presión" value={average(pressure)} unit="hPa" count={pressure.length} icon={Gauge} />
+    <ExecutiveBriefPanel brief={data.executive_brief} />
+
+    {headlineMetrics.length > 0 && <section className="mt-4 grid grid-cols-2 border-y border-[var(--line)] sm:grid-cols-3 xl:grid-cols-6" aria-label="Condiciones observadas recientes">
+      {headlineMetrics.map((item) => <div key={item.label} className="border-b border-[var(--line)] px-3 py-3.5 sm:border-b-0 sm:px-4 xl:px-5">
+        <p className="flex items-center gap-2 text-[10px] text-[var(--muted)]"><span className="size-1.5 rounded-full" style={{ backgroundColor: item.color }} />{item.label} · SIATA</p>
+        <p className="mt-2 text-xl font-medium tracking-tight">{formatValue(item.value)} <span className="text-[10px] font-normal text-[var(--muted)]">{item.unit}</span></p>
+        <p className="mt-1 text-[9px] text-[var(--muted)]">{item.stations} estaciones · últimas 3 h</p>
+      </div>)}
+    </section>}
+
+    <section className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,.85fr)]" aria-label="Probabilidades y pronóstico meteorológico">
+      <PrecipitationProbabilities probability={regionalRain} amount={data.regional_forecasts.rain} />
+      <div className="grid min-w-0 gap-4">
+        <ShortTermForecastPanel forecasts={data.short_term_forecasts} />
+        {latestModel && <Card>
+          <CardHeader><div><p className="eyebrow">MODELO VALIDADO · PM2.5</p><h3 className="mt-1.5 text-sm font-medium">Ridge autoregresivo</h3></div><Badge>Versión #{latestModel.id}</Badge></CardHeader>
+          <CardContent className="grid grid-cols-2 gap-3 pt-4 text-[10px]">
+            <Fact label="MAE · validación temporal" value={`${formatValue(latestModel.metrics.mae, 2)} µg/m³`} />
+            <Fact label="RMSE" value={`${formatValue(latestModel.metrics.rmse, 2)} µg/m³`} />
+            <Fact label="Entrenamiento" value={`${latestModel.training_points} observaciones`} />
+            <Fact label="Última ejecución" value={formatDate(latestModel.trained_at)} />
+          </CardContent>
+        </Card>}
+        {(data.regional_forecasts.temperature.status === "available" || data.regional_forecasts.rain.status === "available") && <Card>
+          <CardHeader><div><p className="eyebrow">PRONÓSTICO METEOROLÓGICO</p><h3 className="mt-1.5 text-sm font-medium">Condiciones por ventana</h3></div><Badge>{forecastSource?.last_run?.finished_at ? formatDate(forecastSource.last_run.finished_at) : "Open-Meteo"}</Badge></CardHeader>
+          <CardContent className="pt-3">
+            <RegionalWindows anchorTime={data.generated_at} rain={regionalRain} temperature={data.regional_forecasts.temperature} rainAmount={data.regional_forecasts.rain} cloudCover={data.regional_forecasts.cloud_cover} />
+            <p className="mt-3 text-[9px] leading-4 text-[var(--muted)]">Pronóstico de grilla regional con tiempo válido por punto. No se fusiona con observaciones de estación.</p>
+          </CardContent>
+        </Card>}
+      </div>
     </section>
 
-    <section className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(340px,.9fr)]" aria-label="Pronóstico regional y de modelos locales">
-      <Card className="min-w-0">
-        <CardHeader>
-          <div><p className="eyebrow">OPEN-METEO · CELDA REGIONAL</p><h3 className="mt-1.5 text-base font-medium">Probabilidad de precipitación · 72 h</h3></div>
-          <Badge>{forecastSource?.last_run?.finished_at ? `Captura ${formatDate(forecastSource.last_run.finished_at)}` : "Pronóstico de modelo"}</Badge>
-        </CardHeader>
-        <CardContent className="pt-3">
-          {regionalRain.status === "available" ? <RegionalForecastChart points={regionalRain.forecast} variable="rain_probability" unit="%" /> : <ForecastStatus reason={regionalRain.reason ?? "Esperando la siguiente captura automática de Open-Meteo."} />}
-          <RegionalWindows anchorTime={data.generated_at} rain={regionalRain} temperature={regionalTemperature} rainAmount={regionalRainAmount} cloudCover={data.regional_forecasts.cloud_cover} />
-          <p className="mt-3 text-[10px] leading-4 text-[var(--muted)]">Pronóstico externo sobre una celda de grilla. No equivale a medición de pluviómetro ni a pronóstico emitido por SIATA.</p>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader><div><p className="eyebrow">MODELO LOCAL · PM2.5</p><h3 className="mt-1.5 text-base font-medium">Horizontes automáticos</h3></div><Badge>{latestModel ? `Ridge · versión #${latestModel.id}` : "En recopilación"}</Badge></CardHeader>
-        <CardContent className="pt-4">
-          <div className="grid grid-cols-3 gap-2">
-            {HORIZONS.map((horizon) => <ModelHorizon key={horizon} horizon={horizon} records={forecastRows} />)}
-          </div>
-          {latestModel ? <div className="mt-4 space-y-2 border-t border-[var(--line)] pt-3 text-[10px] text-[var(--muted)]">
-            <p>Último entrenamiento evaluado · {formatDate(latestModel.trained_at)}</p>
-            <p>MAE {formatValue(latestModel.metrics.mae, 2)} µg/m³ · RMSE {formatValue(latestModel.metrics.rmse, 2)} µg/m³ · {latestModel.training_points} puntos de entrenamiento</p>
-          </div> : <p className="mt-4 border-t border-[var(--line)] pt-3 text-[11px] leading-5 text-[var(--muted)]">
-            El worker revisa automáticamente las estaciones. Publica un modelo cuando encuentra al menos 72 horas consecutivas y supera el baseline de persistencia.
-          </p>}
-          <p className="mt-3 text-[10px] text-[var(--muted)]">{forecastWorker?.last_run?.finished_at ? `Último ciclo automático ${formatDate(forecastWorker.last_run.finished_at)} · ${statusLabel(forecastWorker.last_run.status)}` : "El worker de pronósticos iniciará en el próximo ciclo del backend."}</p>
-        </CardContent>
-      </Card>
-    </section>
-
-    <section className="mt-4" aria-label="Mapa ambiental multicapas">
+    <section className="mt-4" aria-label="Mapa ambiental secundario">
       <Card className="min-w-0 overflow-hidden">
-        <CardHeader><div><p className="eyebrow">VALLE DE ABURRÁ · {displayStations.length} UBICACIONES</p><h3 className="mt-1.5 text-base font-medium">Mapa geográfico y capas meteorológicas</h3></div><Badge>Actualización automática · 60 s</Badge></CardHeader>
+        <CardHeader><div><p className="eyebrow">CONTEXTO GEOGRÁFICO · {displayStations.length} UBICACIONES</p><h3 className="mt-1.5 text-base font-medium">Estaciones y capas de datos</h3></div><Badge>SIATA · OpenStreetMap · NASA</Badge></CardHeader>
         <CardContent className="pt-4"><MapLoader stations={data.stations} readings={Object.values(data.observations).flat()} regionalForecasts={data.regional_forecasts} /></CardContent>
       </Card>
     </section>
@@ -137,44 +129,6 @@ export function Overview() {
   </motion.div>;
 }
 
-function Metric({ label, value, unit, count, icon: Icon }: {
-  label: string; value: number | null; unit: string; count: number; icon: LucideIcon;
-}) {
-  const available = value != null;
-  if (!available) return null;
-  return <Card><CardContent className="py-4">
-    <div className="flex items-center justify-between"><p className="eyebrow">{label}</p><Icon className="size-4 text-[var(--muted)]" /></div>
-    <p className="mt-4 truncate text-2xl font-medium tracking-tight">{formatValue(value)}<span className="ml-1.5 text-xs font-normal text-[var(--muted)]">{unit}</span></p>
-    <p className="mt-2 text-[10px] text-[var(--muted)]">{count} estaciones · últimas 3 h</p>
-  </CardContent></Card>;
-}
-
-function circularMeanDegrees(rows: Observation[]) {
-  if (!rows.length) return null;
-  const radians = rows.map((row) => row.value * Math.PI / 180);
-  const x = radians.reduce((sum, value) => sum + Math.cos(value), 0) / radians.length;
-  const y = radians.reduce((sum, value) => sum + Math.sin(value), 0) / radians.length;
-  if (Math.hypot(x, y) < 1e-6) return null;
-  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
-}
-
-function ModelHorizon({ horizon, records }: { horizon: number; records: ForecastRun[] }) {
-  const available = records.filter((record) => {
-    const generated = parseUtcDate(record.generated_at)?.getTime();
-    return record.horizon_hours === horizon && record.status === "available" &&
-      record.forecast.length >= horizon && generated != null && isRecent(record.generated_at, 2);
-  });
-  const values = available.map((record) => record.forecast[horizon - 1]?.prediction).filter((value): value is number => typeof value === "number");
-  const mean = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
-  const mae = available.map((record) => record.metrics.mae).filter((value): value is number => typeof value === "number");
-  return <div className="rounded-lg border border-[var(--line)] p-3">
-    <p className="text-[10px] text-[var(--muted)]">{horizon} horas</p>
-    <p className={`mt-2 font-medium ${mean == null ? "text-[11px] text-[var(--muted)]" : "text-base"}`}>{mean == null ? "Recopilando" : `${formatValue(mean)} µg/m³`}</p>
-    <p className="mt-1 text-[9px] text-[var(--muted)]">{values.length ? `Media · ${values.length} estaciones` : "Sin pronóstico vigente"}</p>
-    {mae.length > 0 && <p className="mt-1 text-[9px] text-[var(--muted)]">MAE {formatValue(mae.reduce((sum, value) => sum + value, 0) / mae.length, 2)}</p>}
-  </div>;
-}
-
 function RegionalWindows({ anchorTime, rain, temperature, rainAmount, cloudCover }: {
   anchorTime: string; rain: RegionalForecast; temperature: RegionalForecast; rainAmount: RegionalForecast; cloudCover?: RegionalForecast;
 }) {
@@ -183,9 +137,8 @@ function RegionalWindows({ anchorTime, rain, temperature, rainAmount, cloudCover
   const amountPoints = rainAmount.forecast ?? [];
   const cloudPoints = cloudCover?.forecast ?? [];
   const now = parseUtcDate(anchorTime)?.getTime() ?? 0;
-  const windows = [1, 3, 6, 24] as const;
-  return <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-    {windows.map((hours) => {
+  const windows = [3, 6, 12, 24] as const;
+  const cards = windows.flatMap((hours) => {
       const end = now + hours * 3_600_000;
       const within = (point: { timestamp: string }) => {
         const time = parseUtcDate(point.timestamp)?.getTime();
@@ -201,15 +154,16 @@ function RegionalWindows({ anchorTime, rain, temperature, rainAmount, cloudCover
       const low = tempWindow.length ? Math.min(...tempWindow.map((point) => point.value)) : null;
       const high = tempWindow.length ? Math.max(...tempWindow.map((point) => point.value)) : null;
       const cloudMean = hours === 24 && cloudWindow.length ? cloudWindow.reduce((sum, point) => sum + point.value, 0) / cloudWindow.length : null;
-      return <div key={hours} className="rounded-lg bg-[var(--canvas)] px-3 py-2.5">
-        <p className="text-[9px] text-[var(--muted)]">Acumulado · {hours} h</p>
-        <p className="mt-1 text-sm font-medium">{total == null ? "Sin horas completas" : `${formatValue(total)} mm`}</p>
-        <p className="mt-1 text-[9px] text-[var(--muted)]">{peak == null ? "Probabilidad sin dato" : `Prob. máx. ${formatValue(peak, 0)}%`}</p>
-        {hours === 24 && <p className="mt-1 text-[9px] text-[var(--muted)]">{low == null || high == null ? "Temperatura sin dato" : `${formatValue(low)}–${formatValue(high)} °C`}</p>}
-        {hours === 24 && cloudMean != null && <p className="mt-1 text-[9px] text-[var(--muted)]">Nubosidad media {formatValue(cloudMean, 0)}%</p>}
-      </div>;
-    })}
-  </div>;
+      if (peak == null && total == null && (low == null || high == null) && cloudMean == null) return [];
+      return [<div key={hours} className="rounded-lg bg-[var(--canvas)] px-3 py-2.5">
+        <p className="text-[9px] uppercase tracking-wider text-[var(--muted)]">Ventana · {hours} h</p>
+        {peak != null && <p className="mt-1 text-sm font-medium">{formatValue(peak, 0)}% <span className="text-[9px] font-normal text-[var(--muted)]">prob. máx. lluvia</span></p>}
+        {total != null && <p className="mt-1 text-[10px] text-[var(--muted)]">{formatValue(total)} mm de lluvia modelada</p>}
+        {low != null && high != null && <p className="mt-1 text-[10px] text-[var(--muted)]">{formatValue(low)}–{formatValue(high)} °C</p>}
+        {cloudMean != null && <p className="mt-1 text-[9px] text-[var(--muted)]">Nubosidad {formatValue(cloudMean, 0)}%</p>}
+      </div>];
+  });
+  return cards.length ? <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">{cards}</div> : null;
 }
 
 function SourceRow({ source }: { source: Source }) {

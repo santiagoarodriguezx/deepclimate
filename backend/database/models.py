@@ -242,6 +242,61 @@ class ForecastRun(Base):
         }
 
 
+class ShortHorizonForecast(Base):
+    """Latest experimental, station-level PM2.5 baseline forecast per horizon."""
+
+    __tablename__ = "short_horizon_forecasts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    station_id = Column(String(64), ForeignKey("stations.id"), nullable=False, index=True)
+    variable_id = Column(String(32), nullable=False, index=True)
+    horizon_minutes = Column(Integer, nullable=False)
+    generated_at = Column(DateTime, nullable=False, index=True)
+    valid_at = Column(DateTime, nullable=True, index=True)
+    source_observation_at = Column(DateTime, nullable=True)
+    status = Column(String(32), nullable=False, index=True)
+    model_name = Column(String(96), nullable=False)
+    model_version = Column(String(32), nullable=False)
+    prediction = Column(Float, nullable=True)
+    persistence_prediction = Column(Float, nullable=True)
+    lower = Column(Float, nullable=True)
+    upper = Column(Float, nullable=True)
+    quality_score = Column(Float, nullable=True)
+    metrics_json = Column(Text, nullable=False, default="{}")
+    reason = Column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("station_id", "variable_id", "horizon_minutes", name="uq_short_forecast_station_variable_horizon"),
+    )
+
+    def to_dict(self, station_name: str | None = None, municipality: str | None = None):
+        import json
+        return {
+            "id": self.id,
+            "station_id": self.station_id,
+            "station_name": station_name,
+            "municipality": municipality,
+            "variable_id": self.variable_id,
+            "horizon_minutes": self.horizon_minutes,
+            "generated_at": self.generated_at.isoformat() if self.generated_at else None,
+            "valid_at": self.valid_at.isoformat() if self.valid_at else None,
+            "source_observation_at": self.source_observation_at.isoformat() if self.source_observation_at else None,
+            "status": self.status,
+            "model_name": self.model_name,
+            "model_version": self.model_version,
+            "prediction": self.prediction,
+            "persistence_prediction": self.persistence_prediction,
+            "lower": self.lower,
+            "upper": self.upper,
+            "quality_score": self.quality_score,
+            "metrics": json.loads(self.metrics_json or "{}"),
+            "reason": self.reason,
+            "unit": "µg/m³",
+            "source_id": "siata",
+            "record_type": "experimental_forecast",
+        }
+
+
 class RegionalDatum(Base):
     """Gridded/reanalysis products kept apart from SIATA station observations."""
 

@@ -6,10 +6,11 @@ import unittest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from backend.database.models import Base, ForecastRun, ModelRun, Observation, Station, Variable
+from backend.database.models import Base, ForecastRun, ModelRun, Observation, ShortHorizonForecast, Station, Variable
 from backend.monitoring.freshness import FreshnessMonitor
 from backend.services.dashboard import build_dashboard_snapshot
 from backend.services.forecasting import _generate_forecasts
+from backend.services.short_term_forecasts import HORIZONS_MINUTES, generate_short_horizon_forecasts
 from backend.ml.forecasting.predictor import EnvironmentalForecaster
 from backend.api.routes import router
 
@@ -130,6 +131,72 @@ class AutomaticDashboardPipelineTests(unittest.TestCase):
         self.assertEqual(point["value"], 16)
         self.assertEqual(point["count"], 2)
         self.assertIn("sin interpolación", snapshot["network_history"]["PM25"]["spatial_resolution"])
+
+    def test_short_horizons_are_persisted_and_exposed_with_walk_forward_comparison(self):
+        station = Station(
+            id="AQ-SHORT", source_id="short", name="Estación de corto plazo", code="AQ-SHORT",
+            municipality="Medellín", latitude=6.24, longitude=-75.58,
+            station_type="air_quality", active=True,
+        )
+        self.db.add(station)
+        now = dt.datetime.utcnow().replace(second=0, microsecond=0)
+        start = now - dt.timedelta(days=7)
+        for index in range(7 * 24 * 4):
+            stamp = start + dt.timedelta(minutes=15 * index)
+            value = 18 + math.sin(index / 11) * 2 + index / 1000
+            self.db.add(Observation(
+                station_id=station.id, variable_id="PM25", observed_at=stamp,
+                value=value, unit="µg/m³", quality_status="good", source="integration-test",
+            ))
+        self.db.commit()
+
+        result = generate_short_horizon_forecasts(self.db, now=now)
+        self.assertEqual(result["horizons_minutes"], list(HORIZONS_MINUTES))
+        self.assertEqual(result["station_horizons_available"], len(HORIZONS_MINUTES))
+        rows = self.db.query(ShortHorizonForecast).filter_by(station_id=station.id).all()
+        self.assertEqual({row.horizon_minutes for row in rows}, set(HORIZONS_MINUTES))
+        short = next(row for row in rows if row.horizon_minutes == 15)
+        payload = short.to_dict()
+        self.assertEqual(payload["status"], "available")
+        self.assertEqual(payload["source_id"], "siata")
+        self.assertEqual(payload["record_type"], "experimental_forecast")
+        self.assertEqual(payload["model_name"], "damped_linear_trend_v1")
+        self.assertLessEqual(payload["lower"], payload["prediction"])
+        self.assertGreaterEqual(payload["upper"], payload["prediction"])
+        self.assertGreater(payload["metrics"]["evaluation"]["samples"], 3)
+        self.assertIn("beats_persistence", payload["metrics"]["evaluation"])
+
+        snapshot = build_dashboard_snapshot(self.db)
+        self.assertEqual(len(snapshot["short_term_forecasts"]), len(HORIZONS_MINUTES))
+        self.assertEqual(snapshot["executive_brief"]["method"], "deterministic_evidence_rules_v1")
+        self.assertEqual(snapshot["executive_brief"]["coverage"]["stations_with_recent_valid_observation"], 1)
+
+    def test_short_forecasts_mark_stale_observations_as_collecting(self):
+        station = Station(
+            id="AQ-STALE", source_id="stale", name="Estación sin actualización", code="AQ-STALE",
+            municipality="Medellín", latitude=6.24, longitude=-75.58,
+            station_type="air_quality", active=True,
+        )
+        self.db.add(station)
+        now = dt.datetime.utcnow()
+        self.db.add(Observation(
+            station_id=station.id, variable_id="PM25", observed_at=now - dt.timedelta(hours=4),
+            value=20, unit="µg/m³", quality_status="good", source="integration-test",
+        ))
+        self.db.add(ShortHorizonForecast(
+            station_id=station.id, variable_id="PM25", horizon_minutes=15,
+            generated_at=now - dt.timedelta(minutes=5), valid_at=now,
+            source_observation_at=now - dt.timedelta(minutes=20), status="available",
+            model_name="persistence_baseline_v1", model_version="1.0.0",
+            prediction=20, persistence_prediction=20, lower=18, upper=22, quality_score=50,
+        ))
+        self.db.commit()
+
+        result = generate_short_horizon_forecasts(self.db, now=now)
+        stale = self.db.query(ShortHorizonForecast).filter_by(station_id=station.id).one()
+        self.assertEqual(result["station_horizons_available"], 0)
+        self.assertEqual(stale.status, "collecting")
+        self.assertIsNone(stale.prediction)
 
 
 if __name__ == "__main__":

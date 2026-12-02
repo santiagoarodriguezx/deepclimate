@@ -147,5 +147,5 @@ def pipeline_jobs() -> list[tuple[str, int, Callable[[], dict]]]:
     if os.getenv("SIATA_AUTO_ML_ENABLED", "true").lower() not in {"0", "false", "no"}:
         jobs.append(("automl", interval("SIATA_AUTO_ML_INTERVAL_SECONDS", 21600), run_auto_ml_job))
     if os.getenv("SIATA_FORECASTS_ENABLED", "true").lower() not in {"0", "false", "no"}:
-        jobs.append(("model_forecasts", interval("SIATA_FORECAST_INTERVAL_SECONDS", 3600), run_forecast_job))
+        jobs.append(("model_forecasts", interval("SIATA_FORECAST_INTERVAL_SECONDS", 300), run_forecast_job))
     return jobs

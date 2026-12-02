@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { useStations } from "@/lib/hooks/use-siata";
+import { SatellitePageView } from "@/components/satellite/satellite-page-view";
 
 export const metadata: Metadata = { title: "Explorador satelital" };
 
 export default function SatellitePage() {
-  redirect("/");
+  return <SatellitePageView />;
 }

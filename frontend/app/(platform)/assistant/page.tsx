@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { AssistantPanel } from "@/components/assistant/assistant-panel";
 
 export const metadata: Metadata = { title: "Jev · Asistente ambiental" };
 
 export default function AssistantPage() {
-  redirect("/");
+  return <AssistantPanel />;
 }

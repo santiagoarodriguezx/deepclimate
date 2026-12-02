@@ -135,18 +135,39 @@ CATALOG = [
         ),
     },
     {
+        "id": "nvidia_corrdiff",
+        "name": "NVIDIA CorrDiff · downscaling meteorológico",
+        "category": "weather_model_capability",
+        "url": "https://docs.api.nvidia.com/nim/reference/nvidia-corrdiff-infer",
+        "variables": ["Campos atmosféricos de superficie y niveles; esquema del modelo NIM"],
+        "temporal_resolution": "Según GEFS y el modelo publicado",
+        "spatial_resolution": "NIM CorrDiff US: salida HRRR de 3 km sobre CONUS",
+        "update_frequency": "No programada: la API pública usa entradas de muestra predeterminadas",
+        "latency": "No medida; no se ha ejecutado una inferencia regional",
+        "license": "NVIDIA NIM API y términos del modelo",
+        "integration": "capability_only",
+        "limitation": (
+            "La API hosted acepta input_id de ejemplos incorporados (0–16), no campos GEFS/ERA5 arbitrarios; "
+            "el CorrDiff de NVIDIA está entrenado para CONUS/HRRR y no respalda Medellín. No se invoca ni se muestra "
+            "como pronóstico local. Earth2Studio también publica un CorrDiff COSMO-ERA5 entrenado sobre Europa, "
+            "incompatible con Antioquia y con infraestructura GPU de clase 80 GB; no se instala localmente. "
+            "Un modelo regional requiere entrenamiento con pares de campos atmosféricos, topografía y objetivos "
+            "de alta resolución de Antioquia, con validación temporal y espacial antes de cualquier publicación."
+        ),
+    },
+    {
         "id": "model_forecasts",
         "name": "DeepClimate · pronósticos automáticos por estación",
         "category": "model_pipeline",
         "url": "https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.Ridge.html",
         "variables": ["PM2.5"],
-        "temporal_resolution": "24 h, 48 h y 72 h",
+        "temporal_resolution": "Experimental: 15 min, 30 min, 1 h, 3 h, 6 h, 12 h y 24 h · Ridge validado: 24 h, 48 h y 72 h",
         "spatial_resolution": "Estación SIATA con modelo validado y datos recientes",
-        "update_frequency": "Cada hora · worker backend",
+        "update_frequency": "Cada 5 min · worker backend; entrenamiento por separado cada 6 h",
         "latency": "Se omite la predicción cuando faltan datos recientes o modelo campeón",
         "license": "Inferencia Ridge con scikit-learn; resultados atribuidos a estación y versión del modelo",
         "integration": "ingested",
-        "limitation": "El modelo de PM2.5 requiere historial horario consecutivo suficiente; temperatura y lluvia se pronostican por Open-Meteo, no por este modelo local.",
+        "limitation": "Los horizontes menores a 24 h usan una tendencia amortiguada o persistencia y se etiquetan como experimentales; Ridge requiere serie horaria suficiente. Las capas GIBS son solo visualización, no entrada numérica para ML.",
     },
 ]
 
@@ -181,6 +202,16 @@ def get_source_catalog(db: Session) -> dict:
             configured = bool(os.getenv("NVIDIA_API_KEY", "").strip())
             result["status"] = ("error" if run.status == "failed" else run.status) if run else ("configured" if configured else "not_configured")
             result["last_run"] = run.to_dict() if run else None
+        elif item["integration"] == "capability_only":
+            result["status"] = "domain_unsupported"
+            result["last_run"] = None
+            result["model_states"] = {
+                "available": True,
+                "configured": bool(os.getenv("NVIDIA_CORRDIFF_API_KEY", "").strip()),
+                "executable_for_aburra_inputs": False,
+                "executed": False,
+                "validated_for_aburra": False,
+            }
         else:
             result["status"] = "not_integrated"
             result["last_run"] = None

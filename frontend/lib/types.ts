@@ -108,6 +108,82 @@ export type ForecastRun = {
   forecast: Array<{ timestamp: string; prediction: number; lower: number; upper: number }>;
 };
 
+export type ShortTermForecast = {
+  id: number;
+  station_id: string;
+  station_name?: string | null;
+  municipality?: string | null;
+  variable_id: string;
+  horizon_minutes: 15 | 30 | 60 | 180 | 360 | 720 | 1440;
+  generated_at: string;
+  valid_at: string | null;
+  source_observation_at: string | null;
+  status: string;
+  model_name: string;
+  model_version: string;
+  prediction: number | null;
+  persistence_prediction: number | null;
+  lower: number | null;
+  upper: number | null;
+  quality_score: number | null;
+  metrics: Record<string, unknown>;
+  reason: string | null;
+  unit: string;
+  source_id: string;
+  record_type: "experimental_forecast";
+};
+
+export type ExecutiveSignal = {
+  id: string;
+  kind: string;
+  title: string;
+  detail: string;
+  source_id: string | null;
+  station_count?: number;
+  direction?: string;
+  severity?: string;
+};
+
+export type ExecutiveForecastWindow = {
+  hours: 3 | 6 | 12 | 24;
+  rain_probability_max_pct: number | null;
+  rain_total_mm: number | null;
+  rain_points: number;
+  rain_expected_points: number;
+  temperature_min_c: number | null;
+  temperature_max_c: number | null;
+  rain_source_id: string | null;
+  amount_source_id: string | null;
+  temperature_source_id: string | null;
+};
+
+export type ExecutiveBrief = {
+  generated_at: string;
+  method: string;
+  headline: string;
+  summary: string;
+  signals: ExecutiveSignal[];
+  forecast_windows: ExecutiveForecastWindow[];
+  pm25_trend: {
+    direction: "increasing" | "decreasing" | "stable";
+    previous_median: number;
+    recent_median: number;
+    change: number;
+    points: number;
+    source_id: string;
+    source_name: string;
+    unit: string;
+  } | null;
+  coverage: {
+    variable_id: string;
+    stations_with_recent_valid_observation: number;
+    stations_in_freshness_inventory: number;
+    coverage_pct: number | null;
+    quality: "good" | "partial" | "insufficient";
+  };
+  interpretation_limits: string[];
+};
+
 export type AgentAnswer = {
   query: string;
   answer: string;
@@ -141,11 +217,13 @@ export type DashboardSnapshot = {
   regional_history: Record<string, RegionalHistory>;
   network_history: Record<string, RegionalHistory>;
   model_forecasts: ForecastRun[];
+  short_term_forecasts: ShortTermForecast[];
   models: ModelRun[];
   events: EnvironmentalEvent[];
   freshness: Freshness;
   sources: SourceCatalog;
   pipeline_runs: SourceRun[];
+  executive_brief: ExecutiveBrief;
 };
 
 export type SourceRun = {
@@ -176,6 +254,13 @@ export type Source = {
   limitation?: string;
   last_run: SourceRun | null;
   availability_scan?: SourceRun | null;
+  model_states?: {
+    available: boolean;
+    configured: boolean;
+    executable_for_aburra_inputs: boolean;
+    executed: boolean;
+    validated_for_aburra: boolean;
+  };
   records_stored: number;
   latest_valid_time: string | null;
 };

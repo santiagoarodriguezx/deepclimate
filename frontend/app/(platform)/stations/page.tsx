@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { StationExplorer } from "@/components/stations/station-explorer";
 
 export const metadata: Metadata = { title: "Estaciones SIATA" };
 
 export default function StationsPage() {
-  redirect("/");
+  return <StationExplorer />;
 }

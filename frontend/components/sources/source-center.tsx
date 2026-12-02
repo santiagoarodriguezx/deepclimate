@@ -62,6 +62,7 @@ function SourceCard({ source }: { source: Source }) {
     success: "Operativa", empty: "Sin datos nuevos", partial: "Parcial", error: "Error",
     available: "Disponible", visualization_only: "Visualización", scheduled: "Esperando primera ejecución", running: "En curso",
     not_integrated: "No integrada", metadata_only: "Solo índice", configured: "API configurada", not_configured: "Sin credencial",
+    domain_unsupported: "Dominio no compatible",
   };
   const isOnline = ["success", "empty", "partial", "available", "running"].includes(status);
 
@@ -78,6 +79,13 @@ function SourceCard({ source }: { source: Source }) {
         <Info label="Latencia" value={source.latency} />
       </div>
       <div className="mt-4 flex flex-wrap gap-1.5">{source.variables.map((variable) => <span key={variable} className="rounded-md border border-[var(--line)] px-2 py-1 text-[10px] text-[var(--muted)]">{variable}</span>)}</div>
+      {source.model_states && <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg border border-[var(--line)] bg-[var(--canvas)] px-3 py-3 text-[10px] sm:grid-cols-3">
+        <ModelState label="Modelo listado" value={source.model_states.available} />
+        <ModelState label="Clave CorrDiff" value={source.model_states.configured} />
+        <ModelState label="Compatible con Aburrá" value={source.model_states.executable_for_aburra_inputs} />
+        <ModelState label="Inferencia ejecutada" value={source.model_states.executed} />
+        <ModelState label="Validado en la región" value={source.model_states.validated_for_aburra} />
+      </dl>}
       {run && <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--canvas)] px-3 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]"><span className="text-[var(--muted)]">{run.status === "running" ? "Ejecución en curso" : "Última ejecución"}</span><span>{formatDate(run.finished_at ?? run.started_at)} · {run.status === "running" ? "procesando" : `${run.records_count.toLocaleString("es-CO")} registros · ${run.latency_ms ?? 0} ms`}</span></div>
         {run.error_message && <p className="mt-2 text-[10px] leading-4 text-[var(--muted)]">{run.error_message}</p>}
@@ -98,6 +106,10 @@ function SourceCard({ source }: { source: Source }) {
       {source.id === "ideam_radar" && <a href="https://visualizador.ideam.gov.co/portal/apps/experiencebuilder/experience/?id=c874489bc74a477c82cb2622a92c4cea" target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1 text-[11px] hover:underline">Abrir visualizador de radar IDEAM <ArrowUpRight className="size-3" /></a>}
     </CardContent>
   </Card>;
+}
+
+function ModelState({ label, value }: { label: string; value: boolean }) {
+  return <div><dt className="text-[var(--muted)]">{label}</dt><dd className={`mt-1 font-medium ${value ? "text-[#55c79e]" : "text-[#e0aa5b]"}`}>{value ? "Sí" : "No"}</dd></div>;
 }
 
 function Info({ label, value }: { label: string; value: string }) {

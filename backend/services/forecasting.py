@@ -11,6 +11,7 @@ from backend.agent.tools.env_tools import EnvironmentalToolKit
 from backend.database.connection import get_db
 from backend.database.models import ForecastRun, Station
 from backend.ingestion.external_sources import _execute_logged
+from backend.services.short_term_forecasts import generate_short_horizon_forecasts
 
 logger = logging.getLogger(__name__)
 HORIZONS_HOURS = (24, 48, 72)
@@ -82,9 +83,17 @@ def _generate_forecasts(db: Session) -> tuple[int, dict]:
 def run_forecast_job() -> dict:
     """Scheduler entry point; one persisted row per active air station and horizon."""
     with get_db() as db:
+        def run_all() -> tuple[int, dict]:
+            short_term = generate_short_horizon_forecasts(db)
+            model_horizons, model_details = _generate_forecasts(db)
+            return model_horizons + short_term["station_horizons_available"], {
+                **model_details,
+                "short_term": short_term,
+            }
+
         return _execute_logged(
             db,
             "model_forecasts",
-            lambda: _generate_forecasts(db),
+            run_all,
             decide=False,
         )

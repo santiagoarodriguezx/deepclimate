@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#101010" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#08141f" };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return <html lang="es" suppressHydrationWarning><body><Providers>{children}</Providers></body></html>;

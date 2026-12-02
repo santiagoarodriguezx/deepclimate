@@ -1,29 +1,51 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: light;
-  --canvas: #f5f5f3;
-  --surface: #ffffff;
-  --surface-hover: #f2f2f0;
-  --fg: #151515;
-  --muted: #777772;
-  --line: #e7e7e3;
-  --line-strong: #cecec8;
-  --skeleton: #e8e8e5;
-  --grid: #e9e9e6;
+  color-scheme: dark;
+  --canvas: #08141f;
+  --surface: #0e1d2a;
+  --surface-hover: #152838;
+  --fg: #e8f1f6;
+  --muted: #91a8b7;
+  --line: #203746;
+  --line-strong: #365366;
+  --skeleton: #172b39;
+  --grid: #1e3645;
+  --accent: #45c5dc;
+  --positive: #71d0a6;
+  --warning: #f1b45c;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #101010;
-  --surface: #171717;
-  --surface-hover: #222222;
-  --fg: #f2f2f0;
-  --muted: #92928d;
-  --line: #2a2a29;
-  --line-strong: #41413e;
-  --skeleton: #242423;
-  --grid: #2a2a29;
+  --canvas: #08141f;
+  --surface: #0e1d2a;
+  --surface-hover: #152838;
+  --fg: #e8f1f6;
+  --muted: #91a8b7;
+  --line: #203746;
+  --line-strong: #365366;
+  --skeleton: #172b39;
+  --grid: #1e3645;
+  --accent: #45c5dc;
+  --positive: #71d0a6;
+  --warning: #f1b45c;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #f2f6f8;
+  --surface: #ffffff;
+  --surface-hover: #edf3f5;
+  --fg: #142a39;
+  --muted: #637d8c;
+  --line: #dce6eb;
+  --line-strong: #becfd8;
+  --skeleton: #e5edf1;
+  --grid: #e2ebef;
+  --accent: #087d9a;
+  --positive: #16865d;
+  --warning: #a96a0b;
 }
 
 * { box-sizing: border-box; }
@@ -56,9 +78,9 @@ button { cursor: pointer; }
 .nav-link:hover { color: #fff; background: rgb(255 255 255 / .07); }
 .nav-link-active { color: #fff; background: rgb(255 255 255 / .1); }
 .nav-link-active:hover { background: rgb(255 255 255 / .13); }
-.theme-dark-icon { display: none; }
-:root[data-theme="dark"] .theme-light-icon { display: none; }
-:root[data-theme="dark"] .theme-dark-icon { display: block; }
+.theme-light-icon { display: none; }
+:root[data-theme="light"] .theme-light-icon { display: block; }
+:root[data-theme="light"] .theme-dark-icon { display: none; }
 
 .eyebrow { color: var(--muted); font-size: 10px; font-weight: 550; letter-spacing: .15em; text-transform: uppercase; }
 .data-table { width: 100%; border-collapse: collapse; text-align: left; }
