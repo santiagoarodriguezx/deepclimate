@@ -237,6 +237,41 @@ async def periodic_worker(
             await asyncio.to_thread(_release_lease, source_id, owner)
 
 
+async def run_once_with_lease(source_id: str, job: Callable[[], dict]) -> dict:
+    """Run one operator-triggered job under the same renewable lease as its worker."""
+    owner = f"{PROCESS_OWNER}:manual:{uuid.uuid4().hex}"
+    lease_seconds = 300
+    renew_seconds = 60
+    claimed = await asyncio.to_thread(_claim_lease, source_id, owner, lease_seconds)
+    if not claimed:
+        return {"source_id": source_id, "status": "lease_held"}
+
+    task = asyncio.create_task(asyncio.to_thread(job), name=f"manual:{source_id}")
+    lost = asyncio.Event()
+    beat = asyncio.create_task(
+        _lease_heartbeat(source_id, owner, lease_seconds, renew_seconds, lost),
+        name=f"manual-heartbeat:{source_id}",
+    )
+    lost_wait = asyncio.create_task(lost.wait())
+    try:
+        done, _pending = await asyncio.wait({task, lost_wait}, return_when=asyncio.FIRST_COMPLETED)
+        if lost_wait in done and not task.done():
+            logger.warning("Manual job lease lost; draining connector before return source=%s", source_id)
+            await asyncio.shield(task)
+        return await task
+    except asyncio.CancelledError:
+        try:
+            await asyncio.shield(task)
+        except Exception:
+            logger.exception("Manual job failed during shutdown source=%s", source_id)
+        raise
+    finally:
+        beat.cancel()
+        lost_wait.cancel()
+        await asyncio.gather(beat, lost_wait, return_exceptions=True)
+        await asyncio.to_thread(_release_lease, source_id, owner)
+
+
 def build_scheduler_status(db) -> dict:
     """Combine DB leases and run history with this process's worker state."""
     from sqlalchemy import desc
