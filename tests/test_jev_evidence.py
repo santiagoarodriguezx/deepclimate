@@ -41,6 +41,15 @@ class JevEvidenceTests(unittest.TestCase):
         agent.toolkit.find_correlations.assert_not_called()
         self.assertIn("municipio solicitado", result["answer"])
 
+    def test_forecast_does_not_claim_uncalibrated_interval_coverage(self):
+        with patch("backend.agent.jev.configured_assistant", return_value=(None, None)):
+            agent = JevAgent(MagicMock())
+            answer = agent._synthesize_answer("pronóstico", {"forecast_variable": {
+                "status": "available", "forecast": [{"prediction": 12, "lower": 8, "upper": 16}],
+            }}, {})
+        self.assertNotIn("95%", answer)
+        self.assertIn("No hay un intervalo de incertidumbre calibrado", answer)
+
 
 if __name__ == "__main__":
     unittest.main()

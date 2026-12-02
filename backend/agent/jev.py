@@ -423,9 +423,8 @@ REGLAS ESTRICTAS:
             lines = [
                 f"**Pronóstico de {fc.get('variable_id', 'Variable')} a {fc.get('horizon_hours', 24)} horas:**",
                 f"El modelo ({fc.get('model')}) proyecta un valor inicial de **{first_p.get('prediction', 'N/A')} µg/m³** "
-                f"(intervalo de incertidumbre al 95%: [{first_p.get('lower')}, {first_p.get('upper')}]) "
-                f"y un valor hacia el final del horizonte de **{last_p.get('prediction', 'N/A')} µg/m³** "
-                f"(rango [{last_p.get('lower')}, {last_p.get('upper')}]).",
+                f"y un valor hacia el final del horizonte de **{last_p.get('prediction', 'N/A')} µg/m³**. "
+                "No hay un intervalo de incertidumbre calibrado disponible para este pronóstico.",
                 f"Métricas de validación empírica: **MAE = {metric.get('mae')}**, **RMSE = {metric.get('rmse')}**, **R² = {metric.get('r2')}**."
             ]
             return "\n\n".join(lines)
