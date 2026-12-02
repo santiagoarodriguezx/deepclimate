@@ -31,10 +31,10 @@ class TemporalAnomalyDetector:
             return []
 
         df = pd.DataFrame(time_series)
-        df["timestamp"] = pd.to_datetime(df["timestamp"])
-        df = df.sort_values("timestamp").reset_index(drop=True)
+        df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce", utc=True)
         df["value"] = pd.to_numeric(df["value"], errors="coerce")
-        df = df.dropna(subset=["value"])
+        df = df.dropna(subset=["timestamp", "value"])
+        df = df[np.isfinite(df["value"])].drop_duplicates("timestamp").sort_values("timestamp").reset_index(drop=True)
 
         if len(df) < 10:
             return []
@@ -57,13 +57,9 @@ class TemporalAnomalyDetector:
         # 3. Isolation Forest
         X = values.reshape(-1, 1)
         iso = IsolationForest(contamination=self.contamination, random_state=42)
-        try:
-            iso.fit(X)
-            iso_preds = iso.predict(X)  # -1 for anomalies
-            iso_scores = -iso.score_samples(X)  # higher = more anomalous
-        except Exception:
-            iso_preds = np.ones(len(values))
-            iso_scores = np.zeros(len(values))
+        iso.fit(X)
+        iso_preds = iso.predict(X)  # -1 for anomalies
+        iso_scores = -iso.score_samples(X)  # higher = more anomalous
 
         df["iso_pred"] = iso_preds
         df["iso_score"] = iso_scores
