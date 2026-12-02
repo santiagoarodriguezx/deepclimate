@@ -12,6 +12,8 @@ The candidate Ridge is compared on the same held-out timestamps with:
 
 The candidate must beat the worse MAE of persistence and seasonal naive, and improve on the same-horizon champion before promotion. Validation reports MAE, RMSE, bias, fold sizes, and both baseline MAEs. A horizon is attached to the `ModelRun` record and stored by the additive Alembic migration.
 
+The evaluator stores a SHA-256 fingerprint of the finite, latest continuous hourly series and the pipeline version in the decision audit record. If the next scheduled run sees the same fingerprint and version, it reports `skipped_unchanged_data` instead of repeating the fit. A changed observation or pipeline version permits a new evaluation.
+
 ```mermaid
 flowchart LR
   CANDIDATE[Candidate and horizon H] --> FOLDS[Three non-overlapping recursive folds]
