@@ -64,7 +64,7 @@ export function Overview() {
     </section>}
 
     <section className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,.85fr)]" aria-label="Probabilidades y pronóstico meteorológico">
-      <PrecipitationProbabilities probability={regionalRain} amount={data.regional_forecasts.rain} />
+      <PrecipitationProbabilities probability={regionalRain} amount={data.regional_forecasts.rain} referenceTime={data.generated_at} />
       <div className="grid min-w-0 gap-4">
         <ShortTermForecastPanel forecasts={data.short_term_forecasts} />
         {latestModel && <Card>
