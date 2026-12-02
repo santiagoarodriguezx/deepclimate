@@ -35,3 +35,5 @@ The persistent lease is claimed with a conditional update/insert and renewed onl
 - Inspect source errors and last success before manually replaying an ingestion job. The backfill checkpoints and uniqueness constraint make normal replay resumable/idempotent, but operators should still preserve the database and raw archive.
 
 Intervals and job enable flags are listed in [README configuration](../README.md#configuración). A worker can be disabled with its corresponding `*_ENABLED=false` setting.
+
+An enabled job can be invoked once from an operator shell with `uv run python -m backend.job_runner <job_id>`. The allowlist comes from configured `pipeline_jobs()`; the command claims and renews the same database lease as the periodic worker and exits with a nonzero status when the lease is held or the run fails/partially fails. Historical backfill remains bounded by its configured archive/sheet limits.
