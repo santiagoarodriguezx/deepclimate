@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import { useDashboard } from "@/lib/hooks/use-siata";
 import type { DashboardSnapshot, Observation, RegionalForecast, Source } from "@/lib/types";
-import { formatDate, formatValue, humanLag, isRecent, parseUtcDate } from "@/lib/utils";
+import { formatDate, formatMetric, formatValue, humanLag, isRecent, parseUtcDate } from "@/lib/utils";
 import { PageHeading } from "@/components/dashboard/page-heading";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -70,8 +70,8 @@ export function Overview() {
         {latestModel && <Card>
           <CardHeader><div><p className="eyebrow">MODELO VALIDADO · PM2.5</p><h3 className="mt-1.5 text-sm font-medium">Ridge autoregresivo</h3></div><Badge>Versión #{latestModel.id}</Badge></CardHeader>
           <CardContent className="grid grid-cols-2 gap-3 pt-4 text-[10px]">
-            <Fact label="MAE · validación temporal" value={`${formatValue(latestModel.metrics.mae, 2)} µg/m³`} />
-            <Fact label="RMSE" value={`${formatValue(latestModel.metrics.rmse, 2)} µg/m³`} />
+            <Fact label="MAE · validación temporal" value={`${formatMetric(latestModel.metrics.mae, 2)} µg/m³`} />
+            <Fact label="RMSE" value={`${formatMetric(latestModel.metrics.rmse, 2)} µg/m³`} />
             <Fact label="Entrenamiento" value={`${latestModel.training_points} observaciones`} />
             <Fact label="Última ejecución" value={formatDate(latestModel.trained_at)} />
           </CardContent>

@@ -7,7 +7,7 @@ import { ArrowLeft, CalendarClock, Clock3, Gauge, MapPin, Wind, type LucideIcon 
 import { api, getAutomaticForecasts, getLatest, getRuns, getSeries, getTemporalAnomalies } from "@/lib/api";
 import type { ForecastRun, ModelRun, Station } from "@/lib/types";
 import { VARIABLES, variableMeta } from "@/lib/types";
-import { formatDate, formatValue, isRecent } from "@/lib/utils";
+import { formatDate, formatMetric, formatValue, isRecent } from "@/lib/utils";
 import { PageHeading } from "@/components/dashboard/page-heading";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -92,7 +92,7 @@ function ForecastHorizon({ hours, record }: { hours: 24 | 48 | 72; record?: Fore
 }
 
 function RunRow({ run }: { run: ModelRun }) {
-  return <div className="flex items-start justify-between gap-3 py-3"><div><p className="text-xs font-medium">{run.model_name} · #{run.id}</p><p className="mt-1 text-[10px] text-[var(--muted)]">{formatDate(run.trained_at)} · {run.training_points} observaciones</p></div><span className="shrink-0 text-right font-mono text-[10px]">MAE {formatValue(run.metrics.mae, 2)}<span className="mt-1 block text-[var(--muted)]">RMSE {formatValue(run.metrics.rmse, 2)}</span></span></div>;
+  return <div className="flex items-start justify-between gap-3 py-3"><div><p className="text-xs font-medium">{run.model_name} · #{run.id}</p><p className="mt-1 text-[10px] text-[var(--muted)]">{formatDate(run.trained_at)} · {run.training_points} observaciones</p></div><span className="shrink-0 text-right font-mono text-[10px]">MAE {formatMetric(run.metrics.mae, 2)}<span className="mt-1 block text-[var(--muted)]">RMSE {formatMetric(run.metrics.rmse, 2)}</span></span></div>;
 }
 
 function stationType(type: string) {

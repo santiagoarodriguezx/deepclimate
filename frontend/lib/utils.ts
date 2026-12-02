@@ -10,6 +10,10 @@ export function formatValue(value: number | null | undefined, digits = 1) {
   return new Intl.NumberFormat("es-CO", { maximumFractionDigits: digits }).format(value);
 }
 
+export function formatMetric(value: number | number[] | null | undefined, digits = 1) {
+  return formatValue(typeof value === "number" ? value : null, digits);
+}
+
 export function formatDate(value?: string | null, options?: Intl.DateTimeFormatOptions) {
   const date = parseUtcDate(value);
   if (!date || Number.isNaN(date.getTime())) return "Sin registro";
