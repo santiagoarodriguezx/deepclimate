@@ -162,14 +162,19 @@ class HistoricalLakeManager:
         max_xls_files = max(1, min(int(max_xls_files), 15))
         with zipfile.ZipFile(io.BytesIO(content)) as z:
             files = [info for info in z.infolist() if info.filename.lower().endswith(".xls")]
+            if not files:
+                raise ValueError("El archivo histórico no contiene hojas XLS.")
+            if len(files) > max_xls_files:
+                raise ValueError(
+                    f"El archivo contiene {len(files)} hojas XLS y excede el límite de {max_xls_files}; "
+                    "se requiere procesamiento reanudable por hoja."
+                )
             unpacked = 0
             for info in files:
-                if processed_files_count >= max_xls_files:
-                    break
                 xls_name = info.filename
                 unpacked += info.file_size
                 if info.file_size > self.MAX_XLS_BYTES or unpacked > self.MAX_ARCHIVE_BYTES:
-                    continue
+                    raise ValueError(f"La hoja histórica {xls_name} supera el límite permitido.")
                 raw_xls = z.read(xls_name)
                 try:
                     wb = xlrd.open_workbook(file_contents=raw_xls)
@@ -242,6 +247,9 @@ class HistoricalLakeManager:
                     logger.warning("Could not parse historical sheet file=%s archive=%s", xls_name, zip_filename, exc_info=True)
                     parse_errors.append({"file": xls_name, "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
 
+        if parse_errors:
+            raise ValueError(f"No se pudieron procesar {len(parse_errors)} hojas históricas: {parse_errors[0]['file']}")
+
         # 5. Insert batch into database
         inserted_records = repo.bulk_insert_observations(observations_to_insert)
 
@@ -313,7 +321,7 @@ def run_historical_backfill(
         archives = manager.list_available_archives()
         ingested = {
             url.rsplit("/", 1)[-1]
-            for (url,) in db.query(IngestionRun.source_url).all()
+            for (url,) in db.query(IngestionRun.source_url).filter(IngestionRun.status == "completed").all()
             if url
         }
         pending = [name for name in archives if name not in ingested]
