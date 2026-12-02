@@ -16,6 +16,7 @@ from backend.ml.anomalies.spatial import SpatialAnomalyDetector
 from backend.ml.forecasting.predictor import EnvironmentalForecaster
 from backend.ml.correlations.engine import CorrelationEngine
 from backend.ml.clustering.station_clusters import StationClusterEngine
+from backend.services.provenance import gridded_provenance, station_provenance
 
 
 class EnvironmentalToolKit:
@@ -77,6 +78,14 @@ class EnvironmentalToolKit:
             "unit": obs.unit,
             "observed_at": obs.observed_at.isoformat(),
             "quality": obs.quality_status,
+            "measurement_type": "station_observation",
+            "provenance": station_provenance(
+                source=obs.source,
+                observed_at=obs.observed_at.isoformat(),
+                ingested_at=obs.ingested_at.isoformat() if obs.ingested_at else None,
+                quality_status=obs.quality_status,
+                quality_code=obs.quality_code,
+            ),
             "freshness": {
                 "lag_seconds": freshness_info["lag_seconds"],
                 "status": freshness_info["status"],
@@ -108,6 +117,15 @@ class EnvironmentalToolKit:
             "days": days,
             "aggregation": aggregation,
             "points_count": len(points),
+            "measurement_type": "station_observation",
+            "spatial_scale": "point",
+            "provenance": {
+                "measurement_type": "station_observation",
+                "spatial_scale": "point",
+                "spatial_resolution": "estación puntual",
+                "temporal_resolution": "timestamp publicado por la estación, agregado a la ventana solicitada",
+                "aggregation": aggregation,
+            },
             "series": points
         }
 
@@ -328,6 +346,16 @@ class EnvironmentalToolKit:
             "longitude": first.longitude,
             "spatial_resolution": first.spatial_resolution,
             "temporal_resolution": first.temporal_resolution,
+            "measurement_type": "gridded_model",
+            "provenance": gridded_provenance(
+                source="open_meteo",
+                valid_at=points[0].valid_at.isoformat(),
+                fetched_at=first.fetched_at.isoformat() if first.fetched_at else None,
+                spatial_resolution=first.spatial_resolution,
+                temporal_resolution=first.temporal_resolution,
+                quality_status=first.quality_status,
+                issued_at=first.issued_at.isoformat() if first.issued_at else None,
+            ),
             "generated_at": max((row.issued_at for row in points if row.issued_at), default=None).isoformat()
             if any(row.issued_at for row in points) else None,
             "forecast": [{"timestamp": row.valid_at.isoformat(), "value": row.value} for row in points],
@@ -360,6 +388,15 @@ class EnvironmentalToolKit:
             "unit": rows[0].unit,
             "spatial_resolution": rows[0].spatial_resolution,
             "temporal_resolution": rows[0].temporal_resolution,
+            "measurement_type": "gridded_model",
+            "provenance": gridded_provenance(
+                source="nasa_power",
+                valid_at=rows[-1].valid_at.isoformat(),
+                fetched_at=max(row.fetched_at for row in rows).isoformat(),
+                spatial_resolution=rows[0].spatial_resolution,
+                temporal_resolution=rows[0].temporal_resolution,
+                quality_status=rows[0].quality_status,
+            ),
             "latest_fetch_at": max(row.fetched_at for row in rows).isoformat(),
             "series": [{"timestamp": row.valid_at.isoformat(), "value": row.value} for row in rows],
         }

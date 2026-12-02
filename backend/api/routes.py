@@ -22,6 +22,7 @@ from backend.services.dashboard import build_dashboard_snapshot
 from backend.services.scheduler import build_scheduler_status
 from backend.services.source_catalog import get_source_catalog
 from backend.services.gibs import get_gibs_layers
+from backend.services.provenance import gridded_provenance
 
 router = APIRouter(prefix="/api")
 
@@ -126,12 +127,28 @@ def get_regional_source_data(
         RegionalDatum.valid_at >= now - datetime.timedelta(hours=hours),
     ).order_by(RegionalDatum.valid_at, RegionalDatum.issued_at.desc()).limit(limit)
     rows = query.all()
+    data = []
+    for row in rows:
+        item = row.to_dict()
+        item["measurement_type"] = "gridded_model"
+        data.append(item)
+    first = rows[0] if rows else None
     return {
         "source_id": source_id,
         "variable_id": variable_id,
         "record_type": record_type,
+        "measurement_type": "gridded_model",
         "records_count": len(rows),
-        "data": [row.to_dict() for row in rows],
+        "provenance": gridded_provenance(
+            source=source_id,
+            valid_at=first.valid_at.isoformat() if first else None,
+            fetched_at=first.fetched_at.isoformat() if first and first.fetched_at else None,
+            spatial_resolution=first.spatial_resolution if first else "no disponible",
+            temporal_resolution=first.temporal_resolution if first else "no disponible",
+            quality_status=first.quality_status if first else None,
+            issued_at=first.issued_at.isoformat() if first and first.issued_at else None,
+        ),
+        "data": data,
     }
 
 
