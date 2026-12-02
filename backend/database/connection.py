@@ -7,8 +7,9 @@ import os
 from contextlib import contextmanager
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 from backend.database.models import Base, Variable
+from backend.database.lease_fencing import fence_job_commit
 
 load_dotenv()
 
@@ -41,6 +42,7 @@ if DATABASE_URL.startswith("sqlite"):
         cursor.close()
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+event.listen(Session, "before_commit", fence_job_commit)
 
 
 @contextmanager

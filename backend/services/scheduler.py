@@ -18,6 +18,7 @@ from collections.abc import Callable
 from sqlalchemy.exc import IntegrityError
 
 from backend.database.connection import get_db
+from backend.database.lease_fencing import reset_current_job_lease, set_current_job_lease
 from backend.database.models import JobLease, SourceRun
 
 logger = logging.getLogger(__name__)
@@ -156,6 +157,14 @@ async def _lease_heartbeat(source_id: str, owner: str, lease_seconds: int, renew
             return
 
 
+def _run_under_lease(job: Callable[[], dict], source_id: str, owner: str, lease_seconds: int) -> dict:
+    token = set_current_job_lease(source_id, owner, lease_seconds)
+    try:
+        return job()
+    finally:
+        reset_current_job_lease(token)
+
+
 async def periodic_worker(
     source_id: str,
     interval_seconds: int,
@@ -187,7 +196,7 @@ async def periodic_worker(
         state.runs += 1
         lost = asyncio.Event()
 
-        task = asyncio.create_task(asyncio.to_thread(job))
+        task = asyncio.create_task(asyncio.to_thread(_run_under_lease, job, source_id, owner, lease_seconds))
         beat = asyncio.create_task(_lease_heartbeat(source_id, owner, lease_seconds, renew_seconds, lost))
         lost_wait = asyncio.create_task(lost.wait())
         try:
@@ -195,7 +204,7 @@ async def periodic_worker(
             if lost_wait in done and not task.done():
                 state.status = "lease_lost"
                 state.last_error = "lease ownership lost while the job was running"
-                logger.warning("Waiting for unfenced job to finish after lease loss source=%s", source_id)
+                logger.warning("Waiting for fenced job to finish after lease loss source=%s", source_id)
                 try:
                     await asyncio.shield(task)
                 except Exception:
@@ -246,7 +255,10 @@ async def run_once_with_lease(source_id: str, job: Callable[[], dict]) -> dict:
     if not claimed:
         return {"source_id": source_id, "status": "lease_held"}
 
-    task = asyncio.create_task(asyncio.to_thread(job), name=f"manual:{source_id}")
+    task = asyncio.create_task(
+        asyncio.to_thread(_run_under_lease, job, source_id, owner, lease_seconds),
+        name=f"manual:{source_id}",
+    )
     lost = asyncio.Event()
     beat = asyncio.create_task(
         _lease_heartbeat(source_id, owner, lease_seconds, renew_seconds, lost),
