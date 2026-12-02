@@ -8,6 +8,8 @@
 4. Review `/api/events` for active events and the operations page for freshness/anomaly context.
 5. Investigate the source-run error and connector logs before replaying a failed source. Avoid running a second scheduler against the SQLite file.
 
+The source catalog selects one latest run per source with a ranked database query; it does not load the full run history into application memory. Scheduler status is a bounded recent-run snapshot plus the persistent lease rows.
+
 ## Anomalies and alerts
 
 ```mermaid
