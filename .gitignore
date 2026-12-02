@@ -20,5 +20,6 @@ data/*.db
 data/*.db-*
 data/backups/
 data/raw/**/*.zip
+data/raw/**/*.meta.json
 data/processed/
 data/models/
