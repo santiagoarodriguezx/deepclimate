@@ -242,6 +242,8 @@ class ForecastRun(Base):
             "reason": self.reason,
             "metrics": json.loads(self.metrics_json or "{}"),
             "forecast": json.loads(self.forecast_json or "[]"),
+            "experimental": self.horizon_hours >= 48,
+            "uncertainty_status": "unavailable",
         }
 
 
@@ -289,8 +291,8 @@ class ShortHorizonForecast(Base):
             "model_version": self.model_version,
             "prediction": self.prediction,
             "persistence_prediction": self.persistence_prediction,
-            "lower": self.lower,
-            "upper": self.upper,
+            "lower": None,
+            "upper": None,
             "quality_score": self.quality_score,
             "metrics": json.loads(self.metrics_json or "{}"),
             "reason": self.reason,

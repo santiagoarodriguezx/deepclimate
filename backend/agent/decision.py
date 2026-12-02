@@ -98,7 +98,7 @@ class JevDecisionEngine:
         }
         if not dataset_ready:
             return JevDecision(action="promote_model", subject=subject, allowed=False,
-                               reason="La serie no cumple el mínimo de continuidad temporal para entrenamiento.", evidence=evidence)
+                               reason="La serie no cumple los requisitos de cobertura y continuidad para evaluación temporal.", evidence=evidence)
         if mae is None or baseline_mae is None or not math.isfinite(mae) or not math.isfinite(baseline_mae):
             return JevDecision(action="promote_model", subject=subject, allowed=False,
                                reason="Faltan métricas temporales finitas para evaluar el candidato.", evidence=evidence)
@@ -107,12 +107,12 @@ class JevDecisionEngine:
                                reason="Las métricas de error deben ser no negativas.", evidence=evidence)
         if mae >= baseline_mae:
             return JevDecision(action="promote_model", subject=subject, allowed=False,
-                               reason="El candidato no supera el baseline de persistencia en MAE.", evidence=evidence)
+                               reason="El candidato no supera ambos baselines ingenuos en MAE.", evidence=evidence)
         if champion_mae is not None and (not math.isfinite(champion_mae) or mae >= champion_mae):
             return JevDecision(action="promote_model", subject=subject, allowed=False,
                                reason="El candidato no mejora estrictamente el MAE del modelo campeón.", evidence=evidence)
         return JevDecision(action="promote_model", subject=subject, allowed=True,
-                           reason="El candidato supera el baseline y, si existe, mejora al campeón en validación temporal.", evidence=evidence)
+                           reason="El candidato supera persistencia y seasonal naive y mejora al campeón del mismo horizonte, si existe.", evidence=evidence)
 
 
 def persist_decision(db: Session, decision: JevDecision) -> JevDecisionRecord:

@@ -1,70 +1,74 @@
-"""Scheduled, data-gated champion/challenger training for SIATA station models."""
+"""Scheduled, data-gated champion/challenger training by forecast horizon."""
 
 import datetime
 import logging
 
-from sqlalchemy import func, desc
-
-from backend.agent.decision import JevDecisionEngine, persist_decision
 from backend.agent.tools.env_tools import EnvironmentalToolKit
 from backend.database.connection import get_db
-from backend.database.models import Observation, Station
+from backend.database.models import Station
 from backend.ingestion.external_sources import _execute_logged
 from backend.monitoring.freshness import INVALID_OBSERVATION_QUALITY
 
 logger = logging.getLogger(__name__)
-MIN_OBSERVATIONS_TO_SCREEN = 72
+TRAINING_WINDOW_DAYS = 60
+HORIZONS_HOURS = (24, 48, 72)
 
 
 def _train_batch(db):
-    cutoff = datetime.datetime.utcnow() - datetime.timedelta(days=60)
-    candidates = db.query(
-        Observation.station_id,
-        func.count(Observation.id).label("points"),
-    ).join(Station, Station.id == Observation.station_id).filter(
+    stations = db.query(Station).filter(
         Station.active.is_(True),
         Station.station_type == "air_quality",
-        Observation.variable_id == "PM25",
-        Observation.observed_at >= cutoff,
-        Observation.quality_status.notin_(INVALID_OBSERVATION_QUALITY),
-    ).group_by(Observation.station_id).having(
-        func.count(Observation.id) >= MIN_OBSERVATIONS_TO_SCREEN,
-    ).order_by(desc("points")).all()
-
-    if not candidates:
-        decision = JevDecisionEngine().decide_model_candidate(
-            "SIATA:PM25:auto-scan",
-            dataset_ready=False,
-            mae=None,
-            baseline_mae=None,
-        )
-        decision.reason = "No hay series PM2.5 recientes con al menos 72 observaciones para evaluar candidatos."
-        persist_decision(db, decision)
-        db.commit()
-        return 0, {
-            "candidate_stations": 0,
-            "required_observations_for_screening": MIN_OBSERVATIONS_TO_SCREEN,
-            "reason": decision.reason,
-        }
-
+    ).order_by(Station.id).all()
     toolkit = EnvironmentalToolKit(db)
-    trained = []
     outcomes = []
-    for station_id, point_count in candidates:
-        result = toolkit.train_forecast_model(station_id, "PM25")
-        outcomes.append({
-            "station_id": station_id,
-            "recent_observations": int(point_count),
-            "status": result.get("status"),
-            "reason": result.get("reason"),
-        })
-        if result.get("status") == "trained":
-            trained.append(station_id)
-    return len(trained), {
-        "candidate_stations": len(candidates),
-        "models_promoted": trained,
+    promoted = []
+    evaluated_horizons = 0
+    end = datetime.datetime.utcnow()
+
+    for station in stations:
+        series = toolkit.repo.get_time_series(
+            station.id,
+            "PM25",
+            end - datetime.timedelta(days=TRAINING_WINDOW_DAYS),
+            end,
+            aggregation="hour",
+            exclude_quality_status=list(INVALID_OBSERVATION_QUALITY),
+        )
+        for horizon in HORIZONS_HOURS:
+            result = toolkit.train_forecast_model(
+                station.id,
+                "PM25",
+                horizon_hours=horizon,
+                _series=series,
+            )
+            evaluated_horizons += 1
+            metrics = result.get("metrics") or result.get("candidate_metrics") or {}
+            outcomes.append({
+                "station_id": station.id,
+                "horizon_hours": horizon,
+                "available_observations": result.get("available_observations", len(series)),
+                "required_observations": result.get("required_observations"),
+                "temporal_coverage_hours": result.get("temporal_coverage_hours"),
+                "last_valid_observation": result.get("last_valid_observation"),
+                "status": result.get("status"),
+                "reason": result.get("reason"),
+                "metrics": metrics,
+                "next_evaluation": result.get("next_evaluation"),
+            })
+            if result.get("status") == "model_ready":
+                promoted.append({"station_id": station.id, "horizon_hours": horizon})
+
+    return len(promoted), {
+        "candidate_stations": len(stations),
+        "horizons_hours": list(HORIZONS_HOURS),
+        "evaluated_horizons": evaluated_horizons,
+        "models_promoted": promoted,
         "outcomes": outcomes,
-        "selection_policy": "Temporal validation; candidate must beat persistence baseline and existing champion MAE.",
+        "selection_policy": (
+            "Three non-overlapping recursive walk-forward windows per horizon; "
+            "candidate must beat persistence and seasonal-naive baselines and the same-horizon champion. "
+            "48 h and 72 h remain experimental."
+        ),
     }
 
 

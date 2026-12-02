@@ -198,9 +198,16 @@ class EnvironmentalToolKit:
         station = self.repo.get_station_by_id_or_code(station_id)
         if not station:
             return {"status": "station_not_found", "station_id": station_id, "forecast": []}
-        runs = self.repo.get_model_runs(station.id, variable_id, limit=1)
+        runs = self.repo.get_model_runs(station.id, variable_id, limit=1, horizon_hours=horizon_hours)
         if not runs:
-            return {"status": "model_not_trained", "station_id": station.id, "variable_id": variable_id, "forecast": []}
+            return {
+                "status": "horizon_not_validated",
+                "reason": f"No hay un modelo evaluado para el horizonte exacto de {horizon_hours} horas.",
+                "station_id": station.id,
+                "variable_id": variable_id,
+                "horizon_hours": horizon_hours,
+                "forecast": [],
+            }
         start = now - datetime.timedelta(days=60)
         series = self.repo.get_time_series(
             station.id, variable_id, start, now, aggregation="hour",
@@ -224,26 +231,70 @@ class EnvironmentalToolKit:
         fc["generated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         return fc
 
-    def train_forecast_model(self, station_id: str, variable_id: str = "PM25") -> Dict[str, Any]:
+    def get_training_eligibility(
+        self,
+        station_id: str,
+        variable_id: str = "PM25",
+        horizon_hours: int = 24,
+    ) -> Dict[str, Any]:
+        """Return horizon-specific data requirements without fitting a model."""
+        station = self.repo.get_station_by_id_or_code(station_id)
+        if not station:
+            return {"status": "station_not_found", "station_id": station_id, "horizon_hours": horizon_hours}
+        end = datetime.datetime.utcnow()
+        series = self.repo.get_time_series(
+            station.id,
+            variable_id,
+            end - datetime.timedelta(days=60),
+            end,
+            aggregation="hour",
+            exclude_quality_status=list(INVALID_OBSERVATION_QUALITY),
+        )
+        return {
+            "station_id": station.id,
+            "variable_id": variable_id,
+            **self.forecaster.diagnose_training(series, horizon_hours),
+        }
+
+    def train_forecast_model(
+        self,
+        station_id: str,
+        variable_id: str = "PM25",
+        horizon_hours: int = 24,
+        *,
+        _series: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
         station = self.repo.get_station_by_id_or_code(station_id)
         if not station:
             return {"status": "station_not_found", "station_id": station_id}
         end = datetime.datetime.utcnow()
-        series = self.repo.get_time_series(
+        series = _series if _series is not None else self.repo.get_time_series(
             station.id, variable_id, end - datetime.timedelta(days=60), end,
             aggregation="hour", exclude_quality_status=list(INVALID_OBSERVATION_QUALITY),
         )
-        result = self.forecaster.train(series)
+        result = self.forecaster.train(series, horizon_hours=horizon_hours)
+        subject = f"{station.id}:{variable_id}:{horizon_hours}h"
         if result["status"] != "trained":
             decision = JevDecisionEngine().decide_model_candidate(
-                f"{station.id}:{variable_id}", dataset_ready=False, mae=None, baseline_mae=None,
+                subject, dataset_ready=False, mae=None, baseline_mae=None,
             )
+            decision.evidence.update({
+                "horizon_hours": horizon_hours,
+                "status": result.get("status"),
+                "available_observations": result.get("available_observations", 0),
+                "required_observations": result.get("required_observations", 0),
+                "temporal_coverage_hours": result.get("temporal_coverage_hours", 0),
+                "last_valid_observation": result.get("last_valid_observation"),
+                "invalid_timestamp_count": result.get("invalid_timestamp_count", 0),
+                "next_evaluation": result.get("next_evaluation"),
+            })
+            decision.reason = result.get("reason") or "La serie no cumple los requisitos temporales de evaluación."
             persist_decision(self.db, decision)
             self.db.commit()
-            result.update({"station_id": station.id, "variable_id": variable_id})
+            result.update({"station_id": station.id, "variable_id": variable_id, "horizon_hours": horizon_hours})
             return result
 
-        runs = self.repo.get_model_runs(station.id, variable_id, limit=100)
+        runs = self.repo.get_model_runs(station.id, variable_id, limit=100, horizon_hours=horizon_hours)
         champion_errors = [
             metrics["mae"]
             for run in runs
@@ -253,20 +304,33 @@ class EnvironmentalToolKit:
         champion_mae = min(champion_errors) if champion_errors else None
         metrics = result["metrics"]
         decision = JevDecisionEngine().decide_model_candidate(
-            f"{station.id}:{variable_id}",
+            subject,
             dataset_ready=True,
             mae=metrics.get("mae"),
             baseline_mae=metrics.get("baseline_mae"),
             champion_mae=champion_mae,
         )
+        decision.evidence.update({
+            "horizon_hours": horizon_hours,
+            "available_observations": result.get("available_observations", 0),
+            "required_observations": result.get("required_observations", 0),
+            "temporal_coverage_hours": result.get("temporal_coverage_hours", 0),
+            "last_valid_observation": result.get("last_valid_observation"),
+            "validation_folds": result.get("validation_folds", 0),
+            "persistence_mae": metrics.get("persistence_mae"),
+            "seasonal_naive_mae": metrics.get("seasonal_naive_mae"),
+        })
         persist_decision(self.db, decision)
         if not decision.allowed:
             self.db.commit()
+            status = "baseline_not_beaten" if metrics.get("mae", float("inf")) >= metrics.get("baseline_mae", float("inf")) else "candidate_rejected"
             return {
-                "status": "candidate_rejected",
+                **result,
+                "status": status,
                 "reason": decision.reason,
                 "station_id": station.id,
                 "variable_id": variable_id,
+                "horizon_hours": horizon_hours,
                 "candidate_metrics": metrics,
                 "champion_mae": champion_mae,
             }
@@ -274,6 +338,7 @@ class EnvironmentalToolKit:
             "model_name": result["model"],
             "station_id": station.id,
             "variable_id": variable_id,
+            "horizon_hours": horizon_hours,
             "trained_at": datetime.datetime.fromisoformat(result["trained_at"]),
             "training_points": result["training_points"],
             "validation_points": result["validation_points"],
@@ -282,7 +347,7 @@ class EnvironmentalToolKit:
             "metrics": result["metrics"],
             "artifact": result["artifact"],
         })
-        return {**run.to_dict(), "status": "trained"}
+        return {**run.to_dict(), "status": "model_ready"}
 
     def find_correlations(
         self,

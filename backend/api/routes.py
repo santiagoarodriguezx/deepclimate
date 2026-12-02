@@ -198,6 +198,7 @@ def get_anomalies(
 def get_model_runs(
     station_id: str = Query(..., min_length=1, max_length=64),
     variable_id: str = Query("PM25", min_length=1, max_length=32),
+    horizon_hours: Optional[int] = Query(None, ge=1, le=72),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db_session),
 ):
@@ -205,7 +206,21 @@ def get_model_runs(
     station = repo.get_station_by_id_or_code(station_id)
     if not station:
         raise HTTPException(status_code=404, detail="Estación no encontrada.")
-    return [run.to_dict() for run in repo.get_model_runs(station.id, variable_id, limit)]
+    return [run.to_dict() for run in repo.get_model_runs(station.id, variable_id, limit, horizon_hours)]
+
+
+@router.get("/ml/training-eligibility")
+def get_training_eligibility(
+    station_id: str = Query(..., min_length=1, max_length=64),
+    variable_id: str = Query("PM25", min_length=1, max_length=32),
+    horizon_hours: int = Query(24, ge=1, le=72),
+    db: Session = Depends(get_db_session),
+):
+    """Read-only, horizon-specific dataset eligibility; does not train or promote."""
+    result = EnvironmentalToolKit(db).get_training_eligibility(station_id, variable_id, horizon_hours)
+    if result["status"] == "station_not_found":
+        raise HTTPException(status_code=404, detail="Estación no encontrada.")
+    return result
 
 
 @router.get("/ml/forecasts")
