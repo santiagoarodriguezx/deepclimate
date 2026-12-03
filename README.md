@@ -1,60 +1,120 @@
-# DeepClimate
+<div align="center">
 
-Plataforma autónoma de inteligencia meteorológica y ambiental para el Valle de Aburrá. Un dashboard de actualización continua reúne estaciones SIATA, pronósticos regionales, historial NASA POWER, teselas GPM, estado de conectores y resultados validados de modelos.
+# 🌦️ DeepClimate
 
-> Cada dato conserva su fuente, hora válida y escala. Los pronósticos de grilla y los análisis regionales nunca se presentan como mediciones de una estación SIATA.
+**Inteligencia meteorológica y ambiental para Medellín y el Valle de Aburrá**
+
+Observaciones, pronósticos, análisis y estado operativo en una plataforma con procedencia verificable.
+
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-API-009688?style=flat-square&logo=fastapi&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white)
+![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-default-003B57?style=flat-square&logo=sqlite&logoColor=white)
+
+[Capacidades](#capacidades) · [Arquitectura](#arquitectura) · [Instalación](#requisitos-e-instalación-local) · [Documentación](#documentación-técnica)
+
+</div>
+
+> [!IMPORTANT]
+> DeepClimate distingue **mediciones de estaciones**, **pronósticos de grilla**, **análisis regionales** y **teselas satelitales**. Cada producto conserva su fuente, tiempo válido y escala; ninguno se presenta como una observación local que no es.
+
+| 🌐 Explorar | 📈 Analizar | 🧠 Explicar | ⚙️ Operar |
+| --- | --- | --- | --- |
+| Mapa SIATA, series y capas NASA GIBS. | Tendencias, anomalías y modelos PM2.5 por estación. | Jev responde con evidencia del proyecto y una explicación remota opcional. | Ingestas programadas, frescura, ejecuciones y decisiones auditables. |
 
 ## Capacidades
 
-- Ingesta periódica y deduplicada de feeds públicos SIATA con validación de esquema, reintentos y registro de ejecuciones.
-- Consulta de estaciones, series, frescura, eventos y análisis desde FastAPI.
-- Pronóstico regional de Open-Meteo guardado por versión de captura y separado de observaciones.
-- Análisis meteorológico diario NASA POWER, normalizado con unidades y coordenadas devueltas por el proveedor.
-- Catálogo de metadatos de archivos de radar IDEAM; los volúmenes RAW no se descargan ni se interpretan.
-- Mapa del Valle con MapLibre GL y teselas vectoriales OpenFreeMap/OpenStreetMap, capas SIATA por variable, pronóstico regional y NASA GIBS IMERG/MODIS con leyendas, opacidad y tiempos disponibles del catálogo.
-- Cobertura por variable, hora válida, antigüedad, calidad del registro y latencia de cada ciclo de proveedor.
-- Tendencias de contaminación calculadas como mediana horaria entre estaciones SIATA validadas; acumulados 1/3/6/24 h proceden solo de pronóstico Open-Meteo cuando hay una serie horaria completa.
-- Modelo Ridge autoregresivo por estación para PM2.5, con evaluación walk-forward por horizonte y comparación contra persistencia, seasonal naive y campeón vigente.
-- Agrupamientos exploratorios basados en una semana de promedios horarios, variabilidad, percentil 95, ciclos diurnos y altitud cuando está disponible.
-- Eventos de anomalía temporal persistidos solo cuando hay historial suficiente y una corrida continua; la alerta indica una desviación estadística, no una falla confirmada del sensor.
-- Jev combina reglas deterministas auditables con evidencia de SIATA, pronósticos y análisis. NVIDIA NIM se consulta por API remota para explicar esa evidencia; OpenRouter es un proveedor remoto alternativo.
-- Ciclos independientes para SIATA, fuentes externas y selección automática de modelos, con checkpoints y leases persistidos en la base de datos.
-- Un único snapshot de lectura consolida observaciones, pronóstico, análisis regional, estaciones, eventos, modelos y salud del pipeline; la interfaz se actualiza cada minuto sin acciones de operador.
-- Worker horario que genera y persiste instantáneas de 24, 48 y 72 horas por estación cuando hay un modelo campeón y observaciones recientes; los ciclos son idempotentes.
-- Exploración automática de todas las estaciones candidatas con historial suficiente, sin límite fijo que deje estaciones sin evaluar.
-- Verificación de disponibilidad de endpoints SIATA una vez al día en una tarea aislada, para que un probe lento no bloquee la ingestión de estaciones.
+| Módulo | Lo que ofrece |
+| --- | --- |
+| **Ingesta** | Ciclos SIATA y fuentes regionales independientes, deduplicación, validación, reintentos y procedencia por ejecución. |
+| **Exploración** | Mapa vectorial, estaciones, series, capas IMERG/MODIS y estado de cobertura, calidad y frescura. |
+| **Análisis** | Tendencias horarias, anomalías persistidas, correlaciones y agrupamientos exploratorios. |
+| **Pronósticos** | Open-Meteo regional versionado y modelo Ridge PM2.5 por estación, con horizontes 24/48/72 h evaluados por separado. |
+| **Operación** | Snapshot `/api/dashboard`, workers con checkpoints y leases persistidos, salud y diagnóstico de conectores. |
+| **Asistente** | Jev consulta herramientas tipadas y reglas auditables; NVIDIA NIM u OpenRouter pueden redactar una explicación remota. |
+
+El panorama se actualiza cada minuto. Si faltan observaciones recientes, continuidad para entrenar o una fuente externa, la interfaz muestra el estado y su motivo en lugar de inventar resultados.
+
+### Probarlo en minutos
+
+Con Docker Compose, crea `.env` desde [`.env.example`](.env.example) y levanta los cuatro servicios:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build -d
+docker compose ps
+```
+
+Abre **http://127.0.0.1:3000** para la interfaz y **http://127.0.0.1:8000/docs** para la API. En macOS o Linux, usa `cp .env.example .env` en la primera línea. La [instalación local](#requisitos-e-instalación-local) y las opciones de despliegue aparecen más abajo.
 
 ## Arquitectura
 
+### Flujo de datos
+
 ```mermaid
 flowchart LR
-  SIATA[Feeds oficiales SIATA] --> ING[Adaptadores validados]
-  ING --> OBS[(SQLite: estaciones y observaciones)]
-  MET[Open-Meteo] --> REG[(Datos regionales versionados)]
-  POWER[NASA POWER] --> REG
-  RADAR[Índice público IDEAM S3] --> RUNS[(Ejecuciones y procedencia)]
-  ING --> RUNS
-  MET --> RUNS
-  POWER --> RUNS
-  RADAR --> RUNS
-  REG --> API[FastAPI]
-  OBS --> API
-  OBS --> ML[Ridge + validación temporal]
-  ML --> API
-  ML --> FCAST[(Pronósticos 24 / 48 / 72 h)]
-  FCAST --> API
-  RUNS --> API
-  API --> SNAP[Snapshot consolidado cada 60 s]
-  SNAP --> WEB
-  API --> JEV[Jev: políticas y herramientas internas]
-  JEV -. explicación remota opcional .-> NIM[NVIDIA NIM API]
-  JEV -. fallback remoto opcional .-> OR[OpenRouter API]
-  GIBS[NASA GIBS / IMERG] -. teselas en navegador .-> WEB
+  subgraph FUENTES[Fuentes]
+    SIATA[SIATA<br/>estaciones]
+    MET[Open-Meteo<br/>pronóstico]
+    POWER[NASA POWER<br/>análisis]
+    IDEAM[IDEAM<br/>catálogo radar]
+  end
+  subgraph PROCESO[Procesamiento]
+    SCHED[Scheduler<br/>leases y ejecuciones]
+    ING[Adaptadores<br/>normalización y calidad]
+    ML[Ridge y análisis<br/>validación temporal]
+  end
+  DB[(SQLite / SQLAlchemy<br/>datos y procedencia)]
+  API[FastAPI<br/>API y snapshot]
+  WEB[Next.js<br/>interfaz]
+  JEV[Jev<br/>herramientas y reglas]
+  LLM[NVIDIA NIM / OpenRouter<br/>explicación opcional]
+  GIBS[NASA GIBS<br/>teselas visuales]
+
+  SCHED --> ING
+  SIATA --> ING
+  MET --> ING
+  POWER --> ING
+  IDEAM --> ING
+  ING --> DB
+  DB --> ML
+  ML --> DB
+  DB --> API
+  API --> WEB
+  API --> JEV
+  JEV -.-> LLM
+  GIBS -. visualización en navegador .-> WEB
 ```
 
 La base SQLAlchemy usa SQLite por defecto. `observations` y `regional_data` mantienen escalas, tiempos válidos y procedencia separados: una celda meteorológica o un raster satelital no se fusionan como si fueran mediciones de estación. Los workers independientes comparten normalización por fuente, registro de ejecuciones, reintentos y persistencia; el endpoint `/api/dashboard` presenta todo en un mismo snapshot coherente.
 
-En el mapa, los puntos a color corresponden a lecturas SIATA recientes y válidas; los puntos huecos identifican estaciones sin lectura actual confiable; el marcador ámbar identifica la celda regional Open-Meteo; el raster NASA se etiqueta como estimación satelital. El modo de densidad se habilita con al menos ocho lecturas recientes y dibuja halos visuales de 850 m alrededor de las estaciones. No asigna valores a los píxeles ni calcula interpolación espacial. En el snapshot auditado el 30-10-2026, PM2.5 tenía cobertura reciente de 22 de 101 estaciones de aire, insuficiente para inferir una superficie numérica del Valle.
+En el mapa, los puntos a color corresponden a lecturas SIATA recientes y válidas; los puntos huecos identifican estaciones sin lectura actual confiable; el marcador ámbar identifica la celda regional Open-Meteo; el raster NASA se etiqueta como estimación satelital. El modo de densidad se habilita con al menos ocho lecturas recientes y dibuja halos visuales de 850 m alrededor de las estaciones. No asigna valores a los píxeles ni calcula interpolación espacial.
+
+### Despliegue con Docker Compose
+
+```mermaid
+flowchart LR
+  USER[Usuario] --> WEB[Frontend<br/>Next.js :3000]
+  WEB -->|proxy /api/*| API[API<br/>FastAPI :8000]
+  MIG[Migraciones<br/>Alembic] --> DB[(Volumen SQLite<br/>deepclimate_data)]
+  API --> DB
+  SCHED[Scheduler<br/>trabajos periódicos] --> DB
+  SCHED -->|consultas| EXT[Proveedores externos]
+  API -. explicación opcional .-> LLM[API de lenguaje remota]
+```
+
+Compose ejecuta migraciones, API, scheduler y frontend. API y scheduler comparten el volumen; ambos puertos publicados se enlazan a `127.0.0.1`. En desarrollo local, la API puede ejecutar workers embebidos. Esta configuración SQLite está diseñada para un scheduler y un archivo de base de datos, no para múltiples escritores distribuidos. Consulta [arquitectura](docs/architecture.md), [scheduler](docs/scheduler.md) y [despliegue](docs/deployment.md).
+
+### Stack actual
+
+| Capa | Tecnologías presentes en el repositorio |
+| --- | --- |
+| Interfaz | Next.js 16, React 19, TypeScript, Tailwind CSS 4, TanStack Query, ECharts, MapLibre GL y Leaflet. |
+| API y procesos | Python 3.10+, FastAPI, Pydantic, HTTPX y scheduler con leases persistidos. |
+| Datos | SQLAlchemy, SQLite por defecto y migraciones Alembic. |
+| Análisis | pandas, NumPy, SciPy y scikit-learn; Ridge para pronósticos PM2.5. |
+| Ejecución | Docker Compose o procesos locales; NVIDIA NIM y OpenRouter son servicios remotos opcionales. |
 
 ## Fuentes y cobertura
 
@@ -77,6 +137,8 @@ Next.js App Router, React, TypeScript y Tailwind CSS. El diseño usa una paleta 
 |---|---|
 | `/` | Vista central con sensores, pronósticos, estaciones, mapa OpenFreeMap, capas IMERG/MODIS, tendencias SIATA, NASA POWER, conectores, eventos y métricas ML. React Query actualiza el snapshot cada 60 s. |
 | `/stations/[stationId]` | Ficha opcional desde un marcador del mapa; lecturas históricas y pronósticos persistidos automáticamente. |
+| `/weather`, `/air-quality`, `/predictions` | Clima, calidad del aire y pronósticos. |
+| `/anomalies` | Eventos y anomalías registrados. |
 | `/models` | Elegibilidad por estación/horizonte, registro de modelos y agrupamientos exploratorios. |
 | `/stations` | Inventario filtrable de estaciones y acceso a fichas. |
 | `/assistant` | Jev con acceso configurado, evidencia de herramientas y límites visibles. |
@@ -88,19 +150,29 @@ La capa API está en `frontend/lib/api.ts`; los hooks TanStack están en `fronte
 
 ## Machine Learning y Jev
 
+```mermaid
+flowchart LR
+  SERIE[PM2.5 horario<br/>validado] --> ELEG{¿Historial<br/>continuo?}
+  ELEG -->|No| MOTIVO[Motivo de exclusión<br/>visible]
+  ELEG -->|Sí| RIDGE[Ridge por estación<br/>y horizonte]
+  RIDGE --> WALK[Validación temporal<br/>walk-forward]
+  WALK --> BASE[Baselines y<br/>campeón vigente]
+  BASE --> REG[Decisión auditada<br/>y pronóstico]
+```
+
 El candidato Ridge para PM2.5 por estación usa rezagos horarios 1, 2 y 24, media móvil de seis horas y ciclos diarios/semanales locales. La elegibilidad se evalúa por horizonte (24, 48 o 72 horas) con historial continuo mínimo de 336 horas de entrenamiento más tres ventanas de validación del horizonte solicitado. Se registran MAE, RMSE y sesgo; la promoción exige superar el peor baseline entre persistencia y seasonal naive, además del campeón vigente del mismo horizonte. Los horizontes 48 y 72 horas son experimentales. Los resultados son puntuales: no se publican bandas de incertidumbre sin calibración.
 
 El screening automático revisa todas las estaciones candidatas; elegibilidad y razón de exclusión se consultan en `/api/ml/training-eligibility`. El worker persiste un modelo y un pronóstico independientes por horizonte para cada estación elegible con datos no vencidos. Si faltan datos o continuidad, conserva el estado y el motivo en lugar de fabricar una predicción. Los agrupamientos descriptivos comparan features temporales PM2.5 de siete días, con escalado, imputación mediana y diagnóstico de separación matemática; no atribuyen fuentes ni riesgos. Las correlaciones horarias usan solo horas exactas coincidentes, requieren diez pares variables y reportan valores p nominales sin corrección de autocorrelación. No existe todavía modelo de lluvia ni fusión de pronóstico externo con sensores SIATA: faltan series locales pareadas y suficientes para validación temporal sin leakage.
 
 Las alertas temporales identifican tramos inusuales dentro de la serie reciente; no clasifican automáticamente un sensor como defectuoso. Los intervalos de confianza del pronóstico y las afirmaciones causales quedan fuera del producto mientras no haya calibración o diseño de validación apropiado.
 
-Jev usa un motor de decisión determinista y tipado para habilitar ingestas y aceptar modelos. La solicitud especifica Typesafe, pero esta copia del proyecto no contiene SDK, URL de servicio ni contrato de petición/respuesta; por eso el proveedor figura como no disponible y no se inventa una integración. Cuando `NVIDIA_API_KEY` está configurada, las explicaciones se envían a NVIDIA NIM en `integrate.api.nvidia.com`; si no, puede usarse OpenRouter cuando tenga credenciales. Sin proveedor configurado, responde el resumen determinista de la evidencia. La clave permanece en el backend. No se instalan pesos, CUDA, PyTorch ni contenedores NIM locales. La pregunta del usuario y un resumen de evidencia se envían al proveedor remoto; no incluyas datos sensibles.
+Jev usa un motor de decisión determinista y tipado para habilitar ingestas y aceptar modelos. Typesafe no está integrado porque este repositorio no contiene SDK, URL de servicio ni contrato de petición/respuesta. Cuando `NVIDIA_API_KEY` está configurada, las explicaciones se envían a NVIDIA NIM; si no, puede usarse OpenRouter cuando tenga credenciales. Sin proveedor configurado, responde el resumen determinista de la evidencia. La clave permanece en el backend. No se instalan pesos, CUDA, PyTorch ni contenedores NIM locales. La pregunta del usuario y un resumen de evidencia se envían al proveedor remoto; no incluyas datos sensibles.
 
 La integración NIM solo resume datos consultados por las herramientas del proyecto: no crea mediciones ni pronósticos. Cada llamada efectivamente ejecutada guarda proveedor, endpoint, modelo, dominio, entrada/salida, estado, latencia y error en `source_runs`; las API públicas solo exponen metadatos de ejecución y longitudes, no el texto privado de entrada/salida. Una clave configurada sin llamada aparece como credencial configurada, no como inferencia. Aunque NVIDIA ofrece APIs climáticas, CorrDiff está entrenado para el territorio continental de EE. UU. y la API pública de FourCastNet requiere seleccionar muestras de entrada predefinidas; no acepta la inicialización observada de SIATA para producir un pronóstico local verificable. No se usan para afirmar pronósticos para Medellín. [FourCastNet API](https://docs.api.nvidia.com/nim/reference/nvidia-fourcastnet-infer) · [CorrDiff API](https://docs.api.nvidia.com/nim/reference/nvidia-corrdiff).
 
 ### Cartografía y productos satelitales
 
-La base cartográfica usa MapLibre GL JS (open source) con el estilo Positron de OpenFreeMap y datos OpenStreetMap. OpenFreeMap publica hoy su instancia sin API key ni límites de solicitudes; es gratuita también para uso comercial. Su servicio público se ofrece “as is”, sin SLA, y puede cambiar o discontinuarse. No es posible garantizar un proveedor de mapas externo gratuito para siempre. `NEXT_PUBLIC_OPENFREEMAP_STYLE_URL` permite cambiarlo por otro estilo o por una instancia propia; la alternativa de independencia total es autoalojar datos vectoriales PMTiles, lo que sí requiere almacenamiento y ancho de banda propios.
+La base cartográfica usa MapLibre GL JS con el estilo Positron de OpenFreeMap y datos OpenStreetMap. El servicio público externo puede cambiar o dejar de estar disponible; `NEXT_PUBLIC_OPENFREEMAP_STYLE_URL` permite cambiarlo por otro estilo o por una instancia propia. Autoalojar datos vectoriales PMTiles requiere almacenamiento y ancho de banda propios.
 
 La capa IMERG ofrece la leyenda que NASA publica en WMTS, ajuste de opacidad y un selector temporal construido con los rangos declarados por GIBS; MODIS True Color usa su tiempo diario publicado. La fecha del producto se conserva como vigencia y no se describe como una observación en vivo. Los mapas de teselas son visualización: no se muestrean sus colores para entrenar modelos. [NASA GIBS WMTS y leyendas](https://nasa-gibs.github.io/gibs-api-docs/access-advanced-topics/) · [NASA IMERG](https://gpm.nasa.gov/data/imerg).
 
@@ -114,8 +186,6 @@ El estado actual no ofrece todavía una fuente de imágenes IDEAM georreferencia
 - No se requiere GPU ni runtime de deep learning local. El único modelo local actual es Ridge de scikit-learn, un baseline CPU liviano.
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
 uv sync --locked
 Copy-Item .env.example .env
 Copy-Item frontend/.env.local.example frontend/.env.local
@@ -124,7 +194,7 @@ Copy-Item frontend/.env.local.example frontend/.env.local
 Terminal 1, raíz del proyecto:
 
 ```powershell
-uvicorn backend.main:app --host 127.0.0.1 --port 8000
+uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
 Terminal 2:
@@ -210,7 +280,7 @@ Esta autenticación compartida es adecuada solo para instalaciones restringidas;
 | `NASA_POWER_SYNC_ENABLED`, `NASA_POWER_SYNC_INTERVAL_SECONDS` | Análisis diario, por defecto 86 400 s. |
 | `IDEAM_RADAR_CATALOG_ENABLED`, `IDEAM_RADAR_CATALOG_INTERVAL_SECONDS` | Catálogo de metadatos, por defecto 21 600 s. |
 | `SIATA_AUTO_ML_ENABLED`, `SIATA_AUTO_ML_INTERVAL_SECONDS` | Selección de modelos, por defecto 21 600 s. |
-| `SIATA_FORECASTS_ENABLED`, `SIATA_FORECAST_INTERVAL_SECONDS` | Persistencia automática de horizontes por estación; por defecto cada 3 600 s. |
+| `SIATA_FORECASTS_ENABLED`, `SIATA_FORECAST_INTERVAL_SECONDS` | Persistencia automática de horizontes por estación; por defecto cada 300 s. |
 | `NVIDIA_API_KEY`, `NVIDIA_MODEL` | Explicación remota con NVIDIA NIM; la API key solo se lee en el backend. Modelo por defecto: `nvidia/nemotron-3.5-bolt-e4b`. |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | Proveedor remoto alternativo cuando no se configuró NVIDIA; nunca se exponen al navegador. |
 | `NEXT_PUBLIC_OPENFREEMAP_STYLE_URL` | URL de estilo vectorial MapLibre. Por defecto usa OpenFreeMap Positron sin clave. |
@@ -244,6 +314,9 @@ Cada ciclo puede deshabilitarse con `false`. No se requieren credenciales Typesa
 
 ## Verificación
 
+<details>
+<summary><strong>Mostrar comandos de comprobación</strong></summary>
+
 Backend, desde la raíz:
 
 ```powershell
@@ -260,6 +333,8 @@ npm run build
 ```
 
 Las pruebas unitarias usan SQLite en memoria y fixtures locales. `test_platform.py` es una integración manual con fuentes externas; puede escribir datos y archivos crudos, así que no forma parte de la batería offline.
+
+</details>
 
 ## Estructura
 
@@ -290,3 +365,11 @@ data/                 Base SQLite y archivos locales ignorados por Git
 - IDEAM se consulta como archivo de metadatos retrasado, no como radar en vivo; no se decodifican volúmenes RAW.
 - Typesafe no está conectado porque el proyecto no aporta endpoint ni contrato de integración.
 - La explicación NVIDIA necesita una `NVIDIA_API_KEY` válida. Sin ella, Jev usa OpenRouter si está configurado o su resumen determinista; no hay inferencia de lenguaje local.
+
+---
+
+<div align="center">
+
+**DeepClimate** · Datos con contexto, modelos con validación y decisiones con procedencia.
+
+</div>
